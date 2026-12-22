@@ -504,6 +504,7 @@
        *   unlockPwToggle: HTMLButtonElement,
        *   unlockBtn: HTMLButtonElement,
        *   display: HTMLElement,
+       *   actionsCol: HTMLElement,
        *   submitBtn: HTMLButtonElement,
        *   editBtn: HTMLButtonElement,
        *   subActions: HTMLElement,
@@ -730,6 +731,7 @@
             unlockPwToggle,
             unlockBtn,
             display,
+            actionsCol,
             submitBtn,
             editBtn,
             subActions,
@@ -834,9 +836,13 @@
           autoResizeTextarea(el.input);
         }
 
+        el.actionsCol.hidden = showLockedBox;
+
+        el.submitBtn.hidden = !canWrite;
         el.submitBtn.disabled = s.isSaving || !canWrite;
         el.submitBtn.textContent = s.isSaving ? "Saving..." : "Submit";
 
+        el.editBtn.hidden = !showUnlockedDisplay;
         el.editBtn.disabled = s.isSaving || s.isUnlocking || !showUnlockedDisplay;
 
         const showLockBtn = showUnlockedDisplay && s.isLocked && !s.isSaving;
