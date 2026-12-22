@@ -1,0 +1,801 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Live Task Board</title>
+  <style>
+    :root {
+      --bg: #f3f6fb;
+      --surface: #ffffff;
+      --surface-submitted: #f8fafc;
+      --border: #dce3ee;
+      --border-focus: #2563eb;
+      --text: #0f172a;
+      --muted: #64748b;
+      --primary: #2563eb;
+      --primary-hover: #1d4ed8;
+      --edit-bg: #eef2ff;
+      --edit-text: #1e40af;
+      --edit-border: #c7d2fe;
+      --edit-hover: #e0e7ff;
+      --success: #16a34a;
+      --success-bg: #dcfce7;
+      --warn: #d97706;
+      --warn-bg: #fef3c7;
+      --danger: #dc2626;
+      --shadow: 0 4px 14px rgba(15, 23, 42, 0.05);
+      --radius: 14px;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    [hidden] {
+      display: none !important;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen, Ubuntu, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+
+    .page {
+      width: 100%;
+      min-height: 100vh;
+      min-height: 100dvh;
+      margin: 0;
+      padding: 18px 24px 22px;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 16px;
+      flex-shrink: 0;
+    }
+
+    .title-group h1 {
+      margin: 0;
+      font-size: 1.55rem;
+      font-weight: 750;
+      letter-spacing: -0.02em;
+    }
+
+    .title-group p {
+      margin: 3px 0 0;
+      font-size: 0.92rem;
+      color: var(--muted);
+    }
+
+    .live-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 14px;
+      border-radius: 999px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      font-size: 0.88rem;
+      font-weight: 600;
+      color: var(--text);
+      box-shadow: 0 1px 4px rgba(15, 23, 42, 0.04);
+    }
+
+    .live-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: var(--success);
+      box-shadow: 0 0 0 3px var(--success-bg);
+    }
+
+    .live-badge.offline .live-dot {
+      background: var(--warn);
+      box-shadow: 0 0 0 3px var(--warn-bg);
+    }
+
+    .grid {
+      flex: 1;
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      grid-template-rows: repeat(3, minmax(max(185px, calc((100dvh - 148px) / 3)), auto));
+      gap: 18px;
+    }
+
+    @media (max-width: 860px) {
+      .page {
+        padding: 16px 14px 24px;
+      }
+
+      .grid {
+        grid-template-columns: 1fr;
+        grid-template-rows: none;
+        grid-auto-rows: minmax(175px, auto);
+      }
+    }
+
+    .card {
+      height: 100%;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px 20px;
+      box-shadow: var(--shadow);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      transition: border-color 0.15s ease;
+    }
+
+    .card.is-submitted {
+      border-color: #cbd5e1;
+    }
+
+    .card.is-editing {
+      border-color: var(--border-focus);
+    }
+
+    .card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .card-title {
+      margin: 0;
+      font-size: 1.04rem;
+      font-weight: 750;
+      letter-spacing: 0.04em;
+      color: #0f172a;
+    }
+
+    .card-meta {
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+
+    .card-meta.saved {
+      color: var(--success);
+    }
+
+    .card-meta.editing {
+      color: var(--primary);
+    }
+
+    .input-row {
+      flex: 1;
+      display: flex;
+      align-items: stretch;
+      gap: 12px;
+      min-height: 96px;
+    }
+
+    .task-input {
+      flex: 1;
+      min-width: 0;
+      min-height: 96px;
+      align-self: stretch;
+      resize: vertical;
+      overflow-y: hidden;
+      padding: 12px 14px;
+      border-radius: 10px;
+      border: 1.5px solid var(--border);
+      background: #ffffff;
+      color: var(--text);
+      font-family: inherit;
+      font-size: 1rem;
+      line-height: 1.55;
+      transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+    }
+
+    .task-input:focus {
+      outline: none;
+      border-color: var(--border-focus);
+      box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+    }
+
+    .task-display {
+      flex: 1;
+      min-width: 0;
+      min-height: 96px;
+      padding: 12px 14px;
+      border-radius: 10px;
+      border: 1.5px solid #cbd5e1;
+      background: var(--surface-submitted);
+      color: #0f172a;
+      font-family: inherit;
+      font-size: 1.02rem;
+      font-weight: 500;
+      line-height: 1.55;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+
+    .actions-col {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      justify-content: flex-start;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .main-buttons {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .btn {
+      appearance: none;
+      border: 1px solid transparent;
+      border-radius: 9px;
+      padding: 11px 18px;
+      font-family: inherit;
+      font-size: 0.92rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background-color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease, transform 0.05s ease;
+      white-space: nowrap;
+    }
+
+    .btn:active:not(:disabled) {
+      transform: translateY(1px);
+    }
+
+    .btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .btn-submit {
+      background: var(--primary);
+      color: #ffffff;
+    }
+
+    .btn-submit:hover:not(:disabled) {
+      background: var(--primary-hover);
+    }
+
+    .btn-edit {
+      background: var(--edit-bg);
+      color: var(--edit-text);
+      border-color: var(--edit-border);
+    }
+
+    .btn-edit:hover:not(:disabled) {
+      background: var(--edit-hover);
+    }
+
+    .sub-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-height: 18px;
+    }
+
+    .link-btn {
+      background: none;
+      border: none;
+      padding: 2px 4px;
+      font-family: inherit;
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: var(--muted);
+      cursor: pointer;
+    }
+
+    .link-btn:hover {
+      color: var(--text);
+      text-decoration: underline;
+    }
+
+    .link-btn.danger:hover {
+      color: var(--danger);
+    }
+
+    .hint-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      min-height: 18px;
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+
+    .hint-bar.error {
+      color: var(--danger);
+      font-weight: 600;
+    }
+
+    .conflict-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 10px;
+      border-radius: 8px;
+      background: var(--warn-bg);
+      color: #92400e;
+      font-size: 0.8rem;
+      font-weight: 600;
+    }
+
+    @media (max-width: 520px) {
+      .input-row {
+        flex-direction: column;
+        align-items: stretch;
+      }
+
+      .actions-col {
+        flex-direction: row;
+        align-items: center;
+        justify-content: space-between;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main class="page">
+    <header class="topbar">
+      <div class="title-group">
+        <h1>Live Team Tasks</h1>
+        <p>Type a task, click Submit to share live with everyone, or Edit anytime.</p>
+      </div>
+      <div class="live-badge" id="liveBadge" aria-live="polite">
+        <span class="live-dot"></span>
+        <span id="liveText">Connecting...</span>
+      </div>
+    </header>
+
+    <section class="grid" id="taskGrid" aria-label="Team task boxes"></section>
+  </main>
+
+  <script>
+    (function () {
+      const SLOTS = [
+        { id: "vandhan", title: "TASK TO VANDHAN", placeholder: "Enter task for Vandhan..." },
+        { id: "devi", title: "TASK TO DEVI", placeholder: "Enter task for Devi..." },
+        { id: "lux", title: "TASK TO LUX", placeholder: "Enter task for Lux..." },
+        { id: "jash", title: "TASK TO JASH", placeholder: "Enter task for Jash..." },
+        { id: "dinesh", title: "TASK TO DINESH", placeholder: "Enter task for Dinesh..." },
+        { id: "sudhin", title: "TASK TO SUDHIN", placeholder: "Enter task for Sudhin..." }
+      ];
+
+      /** @type {Record<string, { serverText: string, updatedAt: string | null, version: number, isEditing: boolean, isSaving: boolean, error: string, hasRemoteUpdate: boolean }>} */
+      const state = {};
+      /** @type {Record<string, { card: HTMLElement, meta: HTMLElement, input: HTMLTextAreaElement, display: HTMLElement, submitBtn: HTMLButtonElement, editBtn: HTMLButtonElement, subActions: HTMLElement, cancelBtn: HTMLButtonElement, clearBtn: HTMLButtonElement, hint: HTMLElement, conflict: HTMLElement, loadLatestBtn: HTMLButtonElement }>} */
+      const ui = {};
+
+      const grid = document.getElementById("taskGrid");
+      const liveBadge = document.getElementById("liveBadge");
+      const liveText = document.getElementById("liveText");
+
+      function autoResizeTextarea(textarea) {
+        textarea.style.height = "";
+        if (textarea.scrollHeight > textarea.clientHeight) {
+          textarea.style.height = `${textarea.scrollHeight}px`;
+        }
+      }
+
+      function formatTime(isoString) {
+        if (!isoString) return "";
+        const date = new Date(isoString);
+        if (Number.isNaN(date.getTime())) return "";
+        return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      }
+
+      function setConnectionStatus(connected, label) {
+        liveBadge.classList.toggle("offline", !connected);
+        liveText.textContent = label;
+      }
+
+      function buildCards() {
+        for (const slot of SLOTS) {
+          state[slot.id] = {
+            serverText: "",
+            updatedAt: null,
+            version: 0,
+            isEditing: false,
+            isSaving: false,
+            error: "",
+            hasRemoteUpdate: false
+          };
+
+          const card = document.createElement("article");
+          card.className = "card";
+          card.dataset.taskId = slot.id;
+
+          const header = document.createElement("div");
+          header.className = "card-header";
+
+          const title = document.createElement("h2");
+          title.className = "card-title";
+          title.textContent = slot.title;
+
+          const meta = document.createElement("span");
+          meta.className = "card-meta";
+          meta.textContent = "Waiting for task";
+
+          header.append(title, meta);
+
+          const conflict = document.createElement("div");
+          conflict.className = "conflict-banner";
+          conflict.hidden = true;
+
+          const conflictMsg = document.createElement("span");
+          conflictMsg.textContent = "Updated by someone else.";
+
+          const loadLatestBtn = document.createElement("button");
+          loadLatestBtn.type = "button";
+          loadLatestBtn.className = "link-btn";
+          loadLatestBtn.textContent = "Load latest";
+
+          conflict.append(conflictMsg, loadLatestBtn);
+
+          const inputRow = document.createElement("div");
+          inputRow.className = "input-row";
+
+          const input = document.createElement("textarea");
+          input.className = "task-input";
+          input.placeholder = slot.placeholder;
+          input.setAttribute("aria-label", slot.title);
+          input.maxLength = 20000;
+
+          const display = document.createElement("div");
+          display.className = "task-display";
+          display.setAttribute("aria-label", `${slot.title} submitted message`);
+          display.hidden = true;
+
+          const actionsCol = document.createElement("div");
+          actionsCol.className = "actions-col";
+
+          const mainButtons = document.createElement("div");
+          mainButtons.className = "main-buttons";
+
+          const submitBtn = document.createElement("button");
+          submitBtn.type = "button";
+          submitBtn.className = "btn btn-submit";
+          submitBtn.textContent = "Submit";
+
+          const editBtn = document.createElement("button");
+          editBtn.type = "button";
+          editBtn.className = "btn btn-edit";
+          editBtn.textContent = "Edit";
+
+          mainButtons.append(submitBtn, editBtn);
+
+          const subActions = document.createElement("div");
+          subActions.className = "sub-actions";
+
+          const cancelBtn = document.createElement("button");
+          cancelBtn.type = "button";
+          cancelBtn.className = "link-btn";
+          cancelBtn.textContent = "Cancel";
+          cancelBtn.hidden = true;
+
+          const clearBtn = document.createElement("button");
+          clearBtn.type = "button";
+          clearBtn.className = "link-btn danger";
+          clearBtn.textContent = "Clear";
+          clearBtn.hidden = true;
+
+          subActions.append(cancelBtn, clearBtn);
+          actionsCol.append(mainButtons, subActions);
+          inputRow.append(input, display, actionsCol);
+
+          const hint = document.createElement("div");
+          hint.className = "hint-bar";
+
+          card.append(header, conflict, inputRow, hint);
+          grid.appendChild(card);
+
+          ui[slot.id] = {
+            card,
+            meta,
+            input,
+            display,
+            submitBtn,
+            editBtn,
+            subActions,
+            cancelBtn,
+            clearBtn,
+            hint,
+            conflict,
+            loadLatestBtn
+          };
+
+          submitBtn.addEventListener("click", () => submitTask(slot.id));
+          editBtn.addEventListener("click", () => startEdit(slot.id));
+          cancelBtn.addEventListener("click", () => cancelEdit(slot.id));
+          clearBtn.addEventListener("click", () => clearTask(slot.id));
+          loadLatestBtn.addEventListener("click", () => loadLatestTask(slot.id));
+
+          input.addEventListener("input", () => {
+            autoResizeTextarea(input);
+            if (state[slot.id].error) {
+              state[slot.id].error = "";
+              renderSlot(slot.id);
+            }
+          });
+
+          input.addEventListener("keydown", (event) => {
+            if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+              event.preventDefault();
+              submitTask(slot.id);
+            }
+          });
+
+          renderSlot(slot.id);
+        }
+      }
+
+      function renderSlot(id) {
+        const s = state[id];
+        const el = ui[id];
+        const hasSavedText = s.serverText.length > 0;
+        const canWrite = !hasSavedText || s.isEditing;
+
+        el.card.classList.toggle("is-submitted", hasSavedText && !s.isEditing);
+        el.card.classList.toggle("is-editing", s.isEditing);
+
+        el.input.hidden = !canWrite;
+        el.input.disabled = s.isSaving;
+        el.display.hidden = canWrite;
+        el.display.textContent = s.serverText;
+
+        if (canWrite) {
+          autoResizeTextarea(el.input);
+        }
+
+        el.submitBtn.disabled = s.isSaving || !canWrite;
+        el.submitBtn.textContent = s.isSaving ? "Saving..." : "Submit";
+
+        el.editBtn.disabled = s.isSaving || !hasSavedText || s.isEditing;
+        el.subActions.hidden = !s.isEditing || s.isSaving;
+        el.cancelBtn.hidden = !s.isEditing || s.isSaving;
+        el.clearBtn.hidden = !s.isEditing || !hasSavedText || s.isSaving;
+
+        el.conflict.hidden = !s.hasRemoteUpdate;
+
+        el.meta.className = "card-meta";
+        if (s.isEditing) {
+          el.meta.textContent = "Editing...";
+          el.meta.classList.add("editing");
+        } else if (hasSavedText) {
+          const timeStr = formatTime(s.updatedAt);
+          el.meta.textContent = timeStr ? `Submitted · ${timeStr}` : "Submitted";
+          el.meta.classList.add("saved");
+        } else {
+          el.meta.textContent = "Waiting for task";
+        }
+
+        el.hint.className = "hint-bar";
+        if (s.error) {
+          el.hint.textContent = s.error;
+          el.hint.classList.add("error");
+        } else if (canWrite) {
+          el.hint.textContent = "Press Ctrl+Enter or click Submit";
+        } else {
+          el.hint.textContent = "Visible to everyone · Click Edit to change";
+        }
+      }
+
+      function applyRemoteTask(task) {
+        if (!task || !state[task.id]) return;
+        const s = state[task.id];
+        const el = ui[task.id];
+
+        if (task.version < s.version) return;
+
+        const isActivelyTypingNew = !s.serverText && el.input.value.trim().length > 0;
+        const isUserEditing = s.isEditing || isActivelyTypingNew;
+
+        const changedRemotely =
+          task.text !== s.serverText || task.version !== s.version;
+
+        s.serverText = task.text || "";
+        s.updatedAt = task.updatedAt || null;
+        s.version = Number.isInteger(task.version) ? task.version : s.version;
+
+        if (isUserEditing && changedRemotely && el.input.value.trim() !== s.serverText) {
+          s.isEditing = true;
+          s.hasRemoteUpdate = true;
+        } else if (!isUserEditing) {
+          el.input.value = s.serverText;
+          s.hasRemoteUpdate = false;
+        }
+
+        renderSlot(task.id);
+      }
+
+      function startEdit(id) {
+        const s = state[id];
+        const el = ui[id];
+        if (!s.serverText) return;
+        s.isEditing = true;
+        s.error = "";
+        s.hasRemoteUpdate = false;
+        el.input.value = s.serverText;
+        renderSlot(id);
+        el.input.focus();
+        el.input.setSelectionRange(el.input.value.length, el.input.value.length);
+      }
+
+      function cancelEdit(id) {
+        const s = state[id];
+        const el = ui[id];
+        s.isEditing = false;
+        s.error = "";
+        s.hasRemoteUpdate = false;
+        el.input.value = s.serverText;
+        renderSlot(id);
+      }
+
+      function loadLatestTask(id) {
+        const s = state[id];
+        const el = ui[id];
+        s.hasRemoteUpdate = false;
+        s.error = "";
+        el.input.value = s.serverText;
+        if (!s.serverText) {
+          s.isEditing = false;
+        }
+        renderSlot(id);
+      }
+
+      async function saveText(id, nextText) {
+        const s = state[id];
+        const el = ui[id];
+
+        s.isSaving = true;
+        s.error = "";
+        renderSlot(id);
+
+        try {
+          const response = await fetch(`/api/tasks/${encodeURIComponent(id)}`, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ text: nextText })
+          });
+
+          const data = await response.json().catch(() => ({}));
+          if (!response.ok) {
+            throw new Error(data.error || "Failed to save task");
+          }
+
+          if (data.task) {
+            s.serverText = data.task.text || "";
+            s.updatedAt = data.task.updatedAt || null;
+            s.version = data.task.version ?? s.version + 1;
+            el.input.value = s.serverText;
+          }
+          s.isEditing = false;
+          s.hasRemoteUpdate = false;
+        } catch (err) {
+          s.error = err.message || "Could not submit. Please try again.";
+        } finally {
+          s.isSaving = false;
+          renderSlot(id);
+        }
+      }
+
+      async function submitTask(id) {
+        const s = state[id];
+        const el = ui[id];
+        if (s.isSaving) return;
+
+        const trimmed = el.input.value.trim();
+        if (!trimmed && !s.serverText) {
+          s.error = "Type a task first before clicking Submit.";
+          renderSlot(id);
+          el.input.focus();
+          return;
+        }
+
+        await saveText(id, trimmed);
+      }
+
+      async function clearTask(id) {
+        const s = state[id];
+        if (s.isSaving) return;
+        await saveText(id, "");
+      }
+
+      async function fetchSnapshot() {
+        try {
+          const res = await fetch("/api/tasks", { cache: "no-store" });
+          if (!res.ok) return;
+          const data = await res.json();
+          if (Array.isArray(data.tasks)) {
+            for (const task of data.tasks) {
+              applyRemoteTask(task);
+            }
+          }
+        } catch {
+          // Ignore transient network errors; SSE / next focus will retry.
+        }
+      }
+
+      function connectLiveStream() {
+        if (!("EventSource" in window)) {
+          setConnectionStatus(true, "Polling");
+          setInterval(fetchSnapshot, 3000);
+          return;
+        }
+
+        const es = new EventSource("/api/events");
+
+        es.addEventListener("open", () => {
+          setConnectionStatus(true, "Live");
+        });
+
+        es.addEventListener("init", (event) => {
+          setConnectionStatus(true, "Live");
+          try {
+            const data = JSON.parse(event.data);
+            if (Array.isArray(data.tasks)) {
+              for (const task of data.tasks) {
+                applyRemoteTask(task);
+              }
+            }
+          } catch {
+            // Ignore malformed payload
+          }
+        });
+
+        es.addEventListener("task-updated", (event) => {
+          try {
+            const data = JSON.parse(event.data);
+            if (data.task) {
+              applyRemoteTask(data.task);
+            }
+          } catch {
+            // Ignore malformed payload
+          }
+        });
+
+        es.onerror = () => {
+          setConnectionStatus(false, "Reconnecting...");
+        };
+      }
+
+      buildCards();
+      fetchSnapshot();
+      connectLiveStream();
+
+      window.addEventListener("resize", () => {
+        for (const slot of SLOTS) {
+          const el = ui[slot.id];
+          if (el && !el.input.hidden) {
+            autoResizeTextarea(el.input);
+          }
+        }
+      });
+
+      window.addEventListener("focus", fetchSnapshot);
+      document.addEventListener("visibilitychange", () => {
+        if (!document.hidden) {
+          fetchSnapshot();
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

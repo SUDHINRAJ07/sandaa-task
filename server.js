@@ -1,0 +1,350 @@
+const http = require("node:http");
+const fs = require("node:fs");
+const fsp = require("node:fs/promises");
+const os = require("node:os");
+const path = require("node:path");
+
+const PORT = Number(process.env.PORT) || 3000;
+const HOST = process.env.HOST || "0.0.0.0";
+const PUBLIC_DIR = path.join(__dirname, "public");
+const DATA_FILE = process.env.DATA_FILE
+  ? path.resolve(process.env.DATA_FILE)
+  : path.join(__dirname, "data", "tasks.json");
+
+const MAX_BODY_BYTES = 128 * 1024;
+const MAX_TASK_LENGTH = 20000;
+
+const TASK_SLOTS = [
+  { id: "vandhan", title: "TASK TO VANDHAN" },
+  { id: "devi", title: "TASK TO DEVI" },
+  { id: "lux", title: "TASK TO LUX" },
+  { id: "jash", title: "TASK TO JASH" },
+  { id: "dinesh", title: "TASK TO DINESH" },
+  { id: "sudhin", title: "TASK TO SUDHIN" }
+];
+
+const SLOT_IDS = new Set(TASK_SLOTS.map((slot) => slot.id));
+
+const MIME_TYPES = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "application/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".ico": "image/x-icon"
+};
+
+/** @type {Map<string, { id: string, title: string, text: string, updatedAt: string | null, version: number }>} */
+const tasksStore = new Map();
+/** @type {Set<http.ServerResponse>} */
+const sseClients = new Set();
+
+let writeQueue = Promise.resolve();
+
+function buildDefaultState() {
+  tasksStore.clear();
+  for (const slot of TASK_SLOTS) {
+    tasksStore.set(slot.id, {
+      id: slot.id,
+      title: slot.title,
+      text: "",
+      updatedAt: null,
+      version: 0
+    });
+  }
+}
+
+function getOrderedTasks() {
+  return TASK_SLOTS.map((slot) => tasksStore.get(slot.id));
+}
+
+async function loadState() {
+  buildDefaultState();
+  try {
+    const raw = await fsp.readFile(DATA_FILE, "utf8");
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object") {
+      for (const slot of TASK_SLOTS) {
+        const saved = parsed[slot.id];
+        if (saved && typeof saved === "object") {
+          tasksStore.set(slot.id, {
+            id: slot.id,
+            title: slot.title,
+            text: typeof saved.text === "string" ? saved.text.slice(0, MAX_TASK_LENGTH) : "",
+            updatedAt: typeof saved.updatedAt === "string" ? saved.updatedAt : null,
+            version: Number.isInteger(saved.version) && saved.version >= 0 ? saved.version : 0
+          });
+        }
+      }
+    }
+  } catch (err) {
+    if (err && err.code !== "ENOENT") {
+      console.error("Failed to read existing tasks file, starting fresh:", err.message);
+    }
+  }
+}
+
+function persistState() {
+  const snapshot = {};
+  for (const slot of TASK_SLOTS) {
+    snapshot[slot.id] = tasksStore.get(slot.id);
+  }
+  const payload = JSON.stringify(snapshot, null, 2);
+
+  writeQueue = writeQueue.then(async () => {
+    const dir = path.dirname(DATA_FILE);
+    await fsp.mkdir(dir, { recursive: true });
+    const tempPath = `${DATA_FILE}.${process.pid}.tmp`;
+    await fsp.writeFile(tempPath, payload, "utf8");
+    try {
+      await fsp.rename(tempPath, DATA_FILE);
+    } catch (renameErr) {
+      if (renameErr && (renameErr.code === "EPERM" || renameErr.code === "EBUSY" || renameErr.code === "EACCES")) {
+        await fsp.writeFile(DATA_FILE, payload, "utf8");
+        await fsp.unlink(tempPath).catch(() => {});
+      } else {
+        throw renameErr;
+      }
+    }
+  }).catch((err) => {
+    console.error("Failed to persist tasks:", err);
+  });
+
+  return writeQueue;
+}
+
+function sendJson(res, statusCode, data) {
+  const body = JSON.stringify(data);
+  res.writeHead(statusCode, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "no-store",
+    "Content-Length": Buffer.byteLength(body)
+  });
+  res.end(body);
+}
+
+function broadcastSse(eventName, data) {
+  const frame = `event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`;
+  for (const client of sseClients) {
+    if (client.writableEnded || client.destroyed) {
+      sseClients.delete(client);
+      continue;
+    }
+    try {
+      client.write(frame);
+    } catch {
+      sseClients.delete(client);
+    }
+  }
+}
+
+function readJsonBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let totalBytes = 0;
+
+    req.on("data", (chunk) => {
+      totalBytes += chunk.length;
+      if (totalBytes > MAX_BODY_BYTES) {
+        const err = new Error("Payload too large");
+        err.statusCode = 413;
+        req.destroy(err);
+        reject(err);
+        return;
+      }
+      chunks.push(chunk);
+    });
+
+    req.on("end", () => {
+      const raw = Buffer.concat(chunks).toString("utf8").trim();
+      if (!raw) {
+        resolve({});
+        return;
+      }
+      try {
+        resolve(JSON.parse(raw));
+      } catch {
+        const err = new Error("Invalid JSON body");
+        err.statusCode = 400;
+        reject(err);
+      }
+    });
+
+    req.on("error", (err) => {
+      reject(err);
+    });
+  });
+}
+
+async function serveStaticFile(reqPath, method, res) {
+  const normalized = reqPath === "/" ? "/index.html" : reqPath;
+  const targetPath = path.resolve(PUBLIC_DIR, `.${normalized}`);
+  if (!targetPath.startsWith(PUBLIC_DIR + path.sep) && targetPath !== PUBLIC_DIR) {
+    res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end("Forbidden");
+    return;
+  }
+
+  try {
+    const stat = await fsp.stat(targetPath);
+    if (!stat.isFile()) {
+      res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end("Not Found");
+      return;
+    }
+    const ext = path.extname(targetPath).toLowerCase();
+    const contentType = MIME_TYPES[ext] || "application/octet-stream";
+    res.writeHead(200, {
+      "Content-Type": contentType,
+      "Content-Length": stat.size,
+      "Cache-Control": ext === ".html" ? "no-cache" : "public, max-age=300"
+    });
+    if (method === "HEAD") {
+      res.end();
+      return;
+    }
+    fs.createReadStream(targetPath).pipe(res);
+  } catch {
+    res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end("Not Found");
+  }
+}
+
+async function handleRequest(req, res) {
+  const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
+  const pathname = url.pathname;
+
+  if (req.method === "GET" && pathname === "/health") {
+    sendJson(res, 200, { ok: true });
+    return;
+  }
+
+  if (req.method === "GET" && pathname === "/api/tasks") {
+    sendJson(res, 200, { tasks: getOrderedTasks() });
+    return;
+  }
+
+  if (req.method === "GET" && pathname === "/api/events") {
+    res.writeHead(200, {
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-cache, no-transform",
+      "Connection": "keep-alive",
+      "X-Accel-Buffering": "no"
+    });
+    res.write(": connected\n\n");
+    res.write(`event: init\ndata: ${JSON.stringify({ tasks: getOrderedTasks() })}\n\n`);
+    sseClients.add(res);
+
+    req.on("close", () => {
+      sseClients.delete(res);
+    });
+    return;
+  }
+
+  const taskMatch = pathname.match(/^\/api\/tasks\/([a-z]+)$/);
+  if (taskMatch && (req.method === "PUT" || req.method === "POST")) {
+    const taskId = taskMatch[1];
+    if (!SLOT_IDS.has(taskId)) {
+      sendJson(res, 404, { error: "Task box not found" });
+      return;
+    }
+
+    let body;
+    try {
+      body = await readJsonBody(req);
+    } catch (err) {
+      sendJson(res, err.statusCode || 400, { error: err.message || "Bad Request" });
+      return;
+    }
+
+    if (typeof body.text !== "string") {
+      sendJson(res, 400, { error: "Field 'text' must be a string" });
+      return;
+    }
+
+    const cleanedText = body.text.replace(/\r\n/g, "\n").trim();
+    if (cleanedText.length > MAX_TASK_LENGTH) {
+      sendJson(res, 400, { error: `Task text cannot exceed ${MAX_TASK_LENGTH} characters` });
+      return;
+    }
+
+    const current = tasksStore.get(taskId);
+    const updated = {
+      id: current.id,
+      title: current.title,
+      text: cleanedText,
+      updatedAt: cleanedText ? new Date().toISOString() : null,
+      version: current.version + 1
+    };
+
+    tasksStore.set(taskId, updated);
+    await persistState();
+    broadcastSse("task-updated", { task: updated });
+    sendJson(res, 200, { task: updated });
+    return;
+  }
+
+  if (req.method === "GET" || req.method === "HEAD") {
+    await serveStaticFile(pathname, req.method, res);
+    return;
+  }
+
+  sendJson(res, 405, { error: "Method Not Allowed" });
+}
+
+function getLanAddresses() {
+  const addresses = [];
+  const interfaces = os.networkInterfaces();
+  for (const entries of Object.values(interfaces)) {
+    if (!entries) continue;
+    for (const entry of entries) {
+      if (entry.family === "IPv4" && !entry.internal) {
+        addresses.push(entry.address);
+      }
+    }
+  }
+  return addresses;
+}
+
+async function startServer() {
+  await loadState();
+
+  const server = http.createServer((req, res) => {
+    handleRequest(req, res).catch((err) => {
+      console.error("Unhandled request error:", err);
+      if (!res.headersSent) {
+        sendJson(res, 500, { error: "Internal Server Error" });
+      } else if (!res.writableEnded) {
+        res.end();
+      }
+    });
+  });
+
+  const heartbeatTimer = setInterval(() => {
+    for (const client of sseClients) {
+      if (client.writableEnded || client.destroyed) {
+        sseClients.delete(client);
+        continue;
+      }
+      try {
+        client.write(": ping\n\n");
+      } catch {
+        sseClients.delete(client);
+      }
+    }
+  }, 20000);
+  heartbeatTimer.unref();
+
+  server.listen(PORT, HOST, () => {
+    console.log(`Live Task Board running on http://localhost:${PORT}`);
+    for (const ip of getLanAddresses()) {
+      console.log(`LAN / Friends link (same network): http://${ip}:${PORT}`);
+    }
+  });
+}
+
+startServer().catch((err) => {
+  console.error("Failed to start server:", err);
+  process.exit(1);
+});

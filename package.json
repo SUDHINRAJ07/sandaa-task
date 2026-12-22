@@ -1,0 +1,12 @@
+{
+  "name": "live-task-board",
+  "version": "1.0.0",
+  "description": "Simple real-time shared task board with 6 live message boxes.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}
