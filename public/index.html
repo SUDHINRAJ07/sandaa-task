@@ -9,6 +9,7 @@
       --bg: #f3f6fb;
       --surface: #ffffff;
       --surface-submitted: #f8fafc;
+      --locked-bg: #f8fafc;
       --border: #dce3ee;
       --border-focus: #2563eb;
       --text: #0f172a;
@@ -109,7 +110,7 @@
       flex: 1;
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
-      grid-template-rows: repeat(3, minmax(max(185px, calc((100dvh - 148px) / 3)), auto));
+      grid-template-rows: repeat(3, minmax(max(210px, calc((100dvh - 148px) / 3)), auto));
       gap: 18px;
     }
 
@@ -121,7 +122,7 @@
       .grid {
         grid-template-columns: 1fr;
         grid-template-rows: none;
-        grid-auto-rows: minmax(175px, auto);
+        grid-auto-rows: minmax(200px, auto);
       }
     }
 
@@ -172,6 +173,10 @@
       color: var(--success);
     }
 
+    .card-meta.locked {
+      color: #b45309;
+    }
+
     .card-meta.editing {
       color: var(--primary);
     }
@@ -181,14 +186,22 @@
       display: flex;
       align-items: stretch;
       gap: 12px;
-      min-height: 96px;
+      min-height: 112px;
+    }
+
+    .box-col {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
     }
 
     .task-input {
       flex: 1;
+      width: 100%;
       min-width: 0;
-      min-height: 96px;
-      align-self: stretch;
+      min-height: 82px;
       resize: vertical;
       overflow-y: hidden;
       padding: 12px 14px;
@@ -206,6 +219,78 @@
       outline: none;
       border-color: var(--border-focus);
       box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+    }
+
+    .password-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .pw-input {
+      flex: 1;
+      min-width: 0;
+      padding: 9px 12px;
+      border-radius: 9px;
+      border: 1.5px solid var(--border);
+      background: #ffffff;
+      color: var(--text);
+      font-family: inherit;
+      font-size: 0.92rem;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+
+    .pw-input:focus {
+      outline: none;
+      border-color: var(--border-focus);
+      box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+    }
+
+    .pw-toggle {
+      appearance: none;
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      background: #f8fafc;
+      color: var(--muted);
+      padding: 9px 11px;
+      font-family: inherit;
+      font-size: 0.82rem;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    .pw-toggle:hover {
+      color: var(--text);
+      background: #f1f5f9;
+    }
+
+    .locked-box {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 12px;
+      padding: 16px;
+      border-radius: 10px;
+      border: 1.5px dashed #cbd5e1;
+      background: var(--locked-bg);
+    }
+
+    .locked-label {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.95rem;
+      font-weight: 650;
+      color: #334155;
+    }
+
+    .unlock-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
     }
 
     .task-display {
@@ -282,6 +367,17 @@
       background: var(--edit-hover);
     }
 
+    .btn-unlock {
+      background: #0f172a;
+      color: #ffffff;
+      padding: 9px 14px;
+      font-size: 0.88rem;
+    }
+
+    .btn-unlock:hover:not(:disabled) {
+      background: #1e293b;
+    }
+
     .sub-actions {
       display: flex;
       align-items: center;
@@ -294,7 +390,7 @@
       border: none;
       padding: 2px 4px;
       font-family: inherit;
-      font-size: 0.78rem;
+      font-size: 0.8rem;
       font-weight: 600;
       color: var(--muted);
       cursor: pointer;
@@ -315,7 +411,7 @@
       justify-content: space-between;
       gap: 8px;
       min-height: 18px;
-      font-size: 0.78rem;
+      font-size: 0.8rem;
       color: var(--muted);
     }
 
@@ -333,11 +429,11 @@
       border-radius: 8px;
       background: var(--warn-bg);
       color: #92400e;
-      font-size: 0.8rem;
+      font-size: 0.82rem;
       font-weight: 600;
     }
 
-    @media (max-width: 520px) {
+    @media (max-width: 560px) {
       .input-row {
         flex-direction: column;
         align-items: stretch;
@@ -356,7 +452,7 @@
     <header class="topbar">
       <div class="title-group">
         <h1>Live Team Tasks</h1>
-        <p>Type a task, click Submit to share live with everyone, or Edit anytime.</p>
+        <p>Write a task, set a password, and click Submit. Enter the password to view or edit a locked task.</p>
       </div>
       <div class="live-badge" id="liveBadge" aria-live="polite">
         <span class="live-dot"></span>
@@ -378,9 +474,47 @@
         { id: "sudhin", title: "TASK TO SUDHIN", placeholder: "Enter task for Sudhin..." }
       ];
 
-      /** @type {Record<string, { serverText: string, updatedAt: string | null, version: number, isEditing: boolean, isSaving: boolean, error: string, hasRemoteUpdate: boolean }>} */
+      /**
+       * @type {Record<string, {
+       *   hasTask: boolean,
+       *   isLocked: boolean,
+       *   unlockedText: string,
+       *   unlockedPassword: string,
+       *   updatedAt: string | null,
+       *   version: number,
+       *   isEditing: boolean,
+       *   isSaving: boolean,
+       *   isUnlocking: boolean,
+       *   error: string,
+       *   hasRemoteUpdate: boolean
+       * }>}
+       */
       const state = {};
-      /** @type {Record<string, { card: HTMLElement, meta: HTMLElement, input: HTMLTextAreaElement, display: HTMLElement, submitBtn: HTMLButtonElement, editBtn: HTMLButtonElement, subActions: HTMLElement, cancelBtn: HTMLButtonElement, clearBtn: HTMLButtonElement, hint: HTMLElement, conflict: HTMLElement, loadLatestBtn: HTMLButtonElement }>} */
+
+      /**
+       * @type {Record<string, {
+       *   card: HTMLElement,
+       *   meta: HTMLElement,
+       *   input: HTMLTextAreaElement,
+       *   setPwRow: HTMLElement,
+       *   setPwInput: HTMLInputElement,
+       *   setPwToggle: HTMLButtonElement,
+       *   lockedBox: HTMLElement,
+       *   unlockPwInput: HTMLInputElement,
+       *   unlockPwToggle: HTMLButtonElement,
+       *   unlockBtn: HTMLButtonElement,
+       *   display: HTMLElement,
+       *   submitBtn: HTMLButtonElement,
+       *   editBtn: HTMLButtonElement,
+       *   subActions: HTMLElement,
+       *   lockBtn: HTMLButtonElement,
+       *   cancelBtn: HTMLButtonElement,
+       *   clearBtn: HTMLButtonElement,
+       *   hint: HTMLElement,
+       *   conflict: HTMLElement,
+       *   loadLatestBtn: HTMLButtonElement
+       * }>}
+       */
       const ui = {};
 
       const grid = document.getElementById("taskGrid");
@@ -406,14 +540,31 @@
         liveText.textContent = label;
       }
 
+      function wirePasswordToggle(inputEl, toggleBtn) {
+        toggleBtn.addEventListener("click", () => {
+          const showing = inputEl.type === "text";
+          inputEl.type = showing ? "password" : "text";
+          toggleBtn.textContent = showing ? "Show" : "Hide";
+        });
+      }
+
+      function resetPasswordToggle(inputEl, toggleBtn) {
+        inputEl.type = "password";
+        toggleBtn.textContent = "Show";
+      }
+
       function buildCards() {
         for (const slot of SLOTS) {
           state[slot.id] = {
-            serverText: "",
+            hasTask: false,
+            isLocked: false,
+            unlockedText: "",
+            unlockedPassword: "",
             updatedAt: null,
             version: 0,
             isEditing: false,
             isSaving: false,
+            isUnlocking: false,
             error: "",
             hasRemoteUpdate: false
           };
@@ -452,16 +603,71 @@
           const inputRow = document.createElement("div");
           inputRow.className = "input-row";
 
+          const boxCol = document.createElement("div");
+          boxCol.className = "box-col";
+
           const input = document.createElement("textarea");
           input.className = "task-input";
           input.placeholder = slot.placeholder;
           input.setAttribute("aria-label", slot.title);
           input.maxLength = 20000;
 
+          const setPwRow = document.createElement("div");
+          setPwRow.className = "password-row";
+
+          const setPwInput = document.createElement("input");
+          setPwInput.type = "password";
+          setPwInput.className = "pw-input";
+          setPwInput.placeholder = "Set password to lock task...";
+          setPwInput.setAttribute("aria-label", `Set password for ${slot.title}`);
+          setPwInput.maxLength = 200;
+          setPwInput.autocomplete = "new-password";
+
+          const setPwToggle = document.createElement("button");
+          setPwToggle.type = "button";
+          setPwToggle.className = "pw-toggle";
+          setPwToggle.textContent = "Show";
+
+          setPwRow.append(setPwInput, setPwToggle);
+
+          const lockedBox = document.createElement("div");
+          lockedBox.className = "locked-box";
+          lockedBox.hidden = true;
+
+          const lockedLabel = document.createElement("div");
+          lockedLabel.className = "locked-label";
+          lockedLabel.textContent = "🔒 Password protected — Enter password to view task";
+
+          const unlockRow = document.createElement("div");
+          unlockRow.className = "unlock-row";
+
+          const unlockPwInput = document.createElement("input");
+          unlockPwInput.type = "password";
+          unlockPwInput.className = "pw-input";
+          unlockPwInput.placeholder = "Enter password...";
+          unlockPwInput.setAttribute("aria-label", `Unlock password for ${slot.title}`);
+          unlockPwInput.maxLength = 200;
+          unlockPwInput.autocomplete = "off";
+
+          const unlockPwToggle = document.createElement("button");
+          unlockPwToggle.type = "button";
+          unlockPwToggle.className = "pw-toggle";
+          unlockPwToggle.textContent = "Show";
+
+          const unlockBtn = document.createElement("button");
+          unlockBtn.type = "button";
+          unlockBtn.className = "btn btn-unlock";
+          unlockBtn.textContent = "View";
+
+          unlockRow.append(unlockPwInput, unlockPwToggle, unlockBtn);
+          lockedBox.append(lockedLabel, unlockRow);
+
           const display = document.createElement("div");
           display.className = "task-display";
-          display.setAttribute("aria-label", `${slot.title} submitted message`);
+          display.setAttribute("aria-label", `${slot.title} unlocked message`);
           display.hidden = true;
+
+          boxCol.append(input, setPwRow, lockedBox, display);
 
           const actionsCol = document.createElement("div");
           actionsCol.className = "actions-col";
@@ -484,6 +690,12 @@
           const subActions = document.createElement("div");
           subActions.className = "sub-actions";
 
+          const lockBtn = document.createElement("button");
+          lockBtn.type = "button";
+          lockBtn.className = "link-btn";
+          lockBtn.textContent = "Lock";
+          lockBtn.hidden = true;
+
           const cancelBtn = document.createElement("button");
           cancelBtn.type = "button";
           cancelBtn.className = "link-btn";
@@ -496,9 +708,9 @@
           clearBtn.textContent = "Clear";
           clearBtn.hidden = true;
 
-          subActions.append(cancelBtn, clearBtn);
+          subActions.append(lockBtn, cancelBtn, clearBtn);
           actionsCol.append(mainButtons, subActions);
-          inputRow.append(input, display, actionsCol);
+          inputRow.append(boxCol, actionsCol);
 
           const hint = document.createElement("div");
           hint.className = "hint-bar";
@@ -510,10 +722,18 @@
             card,
             meta,
             input,
+            setPwRow,
+            setPwInput,
+            setPwToggle,
+            lockedBox,
+            unlockPwInput,
+            unlockPwToggle,
+            unlockBtn,
             display,
             submitBtn,
             editBtn,
             subActions,
+            lockBtn,
             cancelBtn,
             clearBtn,
             hint,
@@ -521,14 +741,33 @@
             loadLatestBtn
           };
 
+          wirePasswordToggle(setPwInput, setPwToggle);
+          wirePasswordToggle(unlockPwInput, unlockPwToggle);
+
           submitBtn.addEventListener("click", () => submitTask(slot.id));
           editBtn.addEventListener("click", () => startEdit(slot.id));
+          lockBtn.addEventListener("click", () => lockTask(slot.id));
           cancelBtn.addEventListener("click", () => cancelEdit(slot.id));
           clearBtn.addEventListener("click", () => clearTask(slot.id));
+          unlockBtn.addEventListener("click", () => unlockTask(slot.id));
           loadLatestBtn.addEventListener("click", () => loadLatestTask(slot.id));
 
           input.addEventListener("input", () => {
             autoResizeTextarea(input);
+            if (state[slot.id].error) {
+              state[slot.id].error = "";
+              renderSlot(slot.id);
+            }
+          });
+
+          setPwInput.addEventListener("input", () => {
+            if (state[slot.id].error) {
+              state[slot.id].error = "";
+              renderSlot(slot.id);
+            }
+          });
+
+          unlockPwInput.addEventListener("input", () => {
             if (state[slot.id].error) {
               state[slot.id].error = "";
               renderSlot(slot.id);
@@ -542,23 +781,54 @@
             }
           });
 
+          setPwInput.addEventListener("keydown", (event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              submitTask(slot.id);
+            }
+          });
+
+          unlockPwInput.addEventListener("keydown", (event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              unlockTask(slot.id);
+            }
+          });
+
           renderSlot(slot.id);
         }
+      }
+
+      function isTaskUnlocked(s) {
+        return s.hasTask && (!s.isLocked || s.unlockedText.length > 0);
       }
 
       function renderSlot(id) {
         const s = state[id];
         const el = ui[id];
-        const hasSavedText = s.serverText.length > 0;
-        const canWrite = !hasSavedText || s.isEditing;
+        const unlocked = isTaskUnlocked(s);
+        const canWrite = !s.hasTask || s.isEditing;
+        const showLockedBox = s.hasTask && !unlocked && !s.isEditing;
+        const showUnlockedDisplay = s.hasTask && unlocked && !s.isEditing;
 
-        el.card.classList.toggle("is-submitted", hasSavedText && !s.isEditing);
+        el.card.classList.toggle("is-submitted", s.hasTask && !s.isEditing);
         el.card.classList.toggle("is-editing", s.isEditing);
 
         el.input.hidden = !canWrite;
         el.input.disabled = s.isSaving;
-        el.display.hidden = canWrite;
-        el.display.textContent = s.serverText;
+        el.setPwRow.hidden = !canWrite;
+        el.setPwInput.disabled = s.isSaving;
+        el.setPwInput.placeholder = s.isEditing
+          ? "Password (keep current or enter new)..."
+          : "Set password to lock task...";
+
+        el.lockedBox.hidden = !showLockedBox;
+        el.unlockPwInput.disabled = s.isUnlocking;
+        el.unlockBtn.disabled = s.isUnlocking;
+        el.unlockBtn.textContent = s.isUnlocking ? "Checking..." : "View";
+
+        el.display.hidden = !showUnlockedDisplay;
+        el.display.textContent = s.unlockedText;
 
         if (canWrite) {
           autoResizeTextarea(el.input);
@@ -567,20 +837,29 @@
         el.submitBtn.disabled = s.isSaving || !canWrite;
         el.submitBtn.textContent = s.isSaving ? "Saving..." : "Submit";
 
-        el.editBtn.disabled = s.isSaving || !hasSavedText || s.isEditing;
-        el.subActions.hidden = !s.isEditing || s.isSaving;
-        el.cancelBtn.hidden = !s.isEditing || s.isSaving;
-        el.clearBtn.hidden = !s.isEditing || !hasSavedText || s.isSaving;
+        el.editBtn.disabled = s.isSaving || s.isUnlocking || !showUnlockedDisplay;
+
+        const showLockBtn = showUnlockedDisplay && s.isLocked && !s.isSaving;
+        const showCancelBtn = s.isEditing && !s.isSaving;
+        const showClearBtn = s.isEditing && s.hasTask && !s.isSaving;
+
+        el.lockBtn.hidden = !showLockBtn;
+        el.cancelBtn.hidden = !showCancelBtn;
+        el.clearBtn.hidden = !showClearBtn;
+        el.subActions.hidden = !(showLockBtn || showCancelBtn || showClearBtn);
 
         el.conflict.hidden = !s.hasRemoteUpdate;
 
+        const timeStr = formatTime(s.updatedAt);
         el.meta.className = "card-meta";
         if (s.isEditing) {
           el.meta.textContent = "Editing...";
           el.meta.classList.add("editing");
-        } else if (hasSavedText) {
-          const timeStr = formatTime(s.updatedAt);
-          el.meta.textContent = timeStr ? `Submitted · ${timeStr}` : "Submitted";
+        } else if (showLockedBox) {
+          el.meta.textContent = timeStr ? `🔒 Locked · ${timeStr}` : "🔒 Locked";
+          el.meta.classList.add("locked");
+        } else if (showUnlockedDisplay) {
+          el.meta.textContent = timeStr ? `Unlocked · ${timeStr}` : "Unlocked";
           el.meta.classList.add("saved");
         } else {
           el.meta.textContent = "Waiting for task";
@@ -591,9 +870,11 @@
           el.hint.textContent = s.error;
           el.hint.classList.add("error");
         } else if (canWrite) {
-          el.hint.textContent = "Press Ctrl+Enter or click Submit";
+          el.hint.textContent = "Set a password and click Submit to lock";
+        } else if (showLockedBox) {
+          el.hint.textContent = "Only people with the password can view this task";
         } else {
-          el.hint.textContent = "Visible to everyone · Click Edit to change";
+          el.hint.textContent = "Click Edit to update or Lock to hide";
         }
       }
 
@@ -604,35 +885,125 @@
 
         if (task.version < s.version) return;
 
-        const isActivelyTypingNew = !s.serverText && el.input.value.trim().length > 0;
-        const isUserEditing = s.isEditing || isActivelyTypingNew;
+        const hasDraftInEmptyBox =
+          !s.hasTask &&
+          (el.input.value.trim().length > 0 || el.setPwInput.value.length > 0);
+        const isUserEditing = s.isEditing || hasDraftInEmptyBox;
 
+        const nextHasTask = Boolean(task.hasTask);
+        const nextIsLocked = Boolean(task.isLocked);
         const changedRemotely =
-          task.text !== s.serverText || task.version !== s.version;
+          task.version !== s.version ||
+          nextHasTask !== s.hasTask ||
+          nextIsLocked !== s.isLocked;
 
-        s.serverText = task.text || "";
+        s.hasTask = nextHasTask;
+        s.isLocked = nextIsLocked;
         s.updatedAt = task.updatedAt || null;
         s.version = Number.isInteger(task.version) ? task.version : s.version;
 
-        if (isUserEditing && changedRemotely && el.input.value.trim() !== s.serverText) {
+        if (isUserEditing && changedRemotely) {
           s.isEditing = true;
           s.hasRemoteUpdate = true;
-        } else if (!isUserEditing) {
-          el.input.value = s.serverText;
+          renderSlot(task.id);
+          return;
+        }
+
+        if (changedRemotely) {
           s.hasRemoteUpdate = false;
+          s.error = "";
+          if (!s.hasTask) {
+            s.unlockedText = "";
+            s.unlockedPassword = "";
+            el.input.value = "";
+            el.setPwInput.value = "";
+            el.unlockPwInput.value = "";
+            resetPasswordToggle(el.setPwInput, el.setPwToggle);
+            resetPasswordToggle(el.unlockPwInput, el.unlockPwToggle);
+          } else if (s.isLocked) {
+            s.unlockedText = "";
+            s.unlockedPassword = "";
+            el.unlockPwInput.value = "";
+            resetPasswordToggle(el.unlockPwInput, el.unlockPwToggle);
+          } else {
+            s.unlockedText = task.text || "";
+            s.unlockedPassword = "";
+          }
         }
 
         renderSlot(task.id);
       }
 
+      async function unlockTask(id) {
+        const s = state[id];
+        const el = ui[id];
+        if (s.isUnlocking || !s.hasTask) return;
+
+        const password = el.unlockPwInput.value;
+        if (!password) {
+          s.error = "Enter the password first.";
+          renderSlot(id);
+          el.unlockPwInput.focus();
+          return;
+        }
+
+        s.isUnlocking = true;
+        s.error = "";
+        renderSlot(id);
+
+        try {
+          const response = await fetch(`/api/tasks/${encodeURIComponent(id)}/unlock`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ password })
+          });
+          const data = await response.json().catch(() => ({}));
+          if (!response.ok) {
+            throw new Error(data.error || "Could not unlock task");
+          }
+          if (data.task) {
+            s.hasTask = Boolean(data.task.hasTask);
+            s.isLocked = true;
+            s.unlockedText = data.task.text || "";
+            s.unlockedPassword = password;
+            s.updatedAt = data.task.updatedAt || s.updatedAt;
+            s.version = data.task.version ?? s.version;
+            el.unlockPwInput.value = "";
+            resetPasswordToggle(el.unlockPwInput, el.unlockPwToggle);
+          }
+        } catch (err) {
+          s.error = err.message || "Incorrect password.";
+          el.unlockPwInput.focus();
+          el.unlockPwInput.select();
+        } finally {
+          s.isUnlocking = false;
+          renderSlot(id);
+        }
+      }
+
+      function lockTask(id) {
+        const s = state[id];
+        const el = ui[id];
+        if (!s.hasTask || !s.isLocked) return;
+        s.unlockedText = "";
+        s.unlockedPassword = "";
+        s.isEditing = false;
+        s.error = "";
+        el.unlockPwInput.value = "";
+        resetPasswordToggle(el.unlockPwInput, el.unlockPwToggle);
+        renderSlot(id);
+      }
+
       function startEdit(id) {
         const s = state[id];
         const el = ui[id];
-        if (!s.serverText) return;
+        if (!s.hasTask || !isTaskUnlocked(s)) return;
         s.isEditing = true;
         s.error = "";
         s.hasRemoteUpdate = false;
-        el.input.value = s.serverText;
+        el.input.value = s.unlockedText;
+        el.setPwInput.value = s.unlockedPassword;
+        resetPasswordToggle(el.setPwInput, el.setPwToggle);
         renderSlot(id);
         el.input.focus();
         el.input.setSelectionRange(el.input.value.length, el.input.value.length);
@@ -644,23 +1015,30 @@
         s.isEditing = false;
         s.error = "";
         s.hasRemoteUpdate = false;
-        el.input.value = s.serverText;
+        el.input.value = "";
+        el.setPwInput.value = "";
+        resetPasswordToggle(el.setPwInput, el.setPwToggle);
         renderSlot(id);
       }
 
       function loadLatestTask(id) {
         const s = state[id];
         const el = ui[id];
+        s.isEditing = false;
         s.hasRemoteUpdate = false;
         s.error = "";
-        el.input.value = s.serverText;
-        if (!s.serverText) {
-          s.isEditing = false;
-        }
+        s.unlockedText = "";
+        s.unlockedPassword = "";
+        el.input.value = "";
+        el.setPwInput.value = "";
+        el.unlockPwInput.value = "";
+        resetPasswordToggle(el.setPwInput, el.setPwToggle);
+        resetPasswordToggle(el.unlockPwInput, el.unlockPwToggle);
         renderSlot(id);
+        fetchSnapshot();
       }
 
-      async function saveText(id, nextText) {
+      async function saveTask(id, nextText, nextPassword) {
         const s = state[id];
         const el = ui[id];
 
@@ -669,10 +1047,18 @@
         renderSlot(id);
 
         try {
+          const payload = {
+            text: nextText,
+            password: nextPassword
+          };
+          if (s.hasTask && s.isLocked) {
+            payload.currentPassword = s.unlockedPassword;
+          }
+
           const response = await fetch(`/api/tasks/${encodeURIComponent(id)}`, {
             method: "PUT",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ text: nextText })
+            body: JSON.stringify(payload)
           });
 
           const data = await response.json().catch(() => ({}));
@@ -681,13 +1067,21 @@
           }
 
           if (data.task) {
-            s.serverText = data.task.text || "";
+            s.hasTask = Boolean(data.task.hasTask);
+            s.isLocked = Boolean(data.task.isLocked);
             s.updatedAt = data.task.updatedAt || null;
             s.version = data.task.version ?? s.version + 1;
-            el.input.value = s.serverText;
           }
+
+          s.unlockedText = "";
+          s.unlockedPassword = "";
           s.isEditing = false;
           s.hasRemoteUpdate = false;
+          el.input.value = "";
+          el.setPwInput.value = "";
+          el.unlockPwInput.value = "";
+          resetPasswordToggle(el.setPwInput, el.setPwToggle);
+          resetPasswordToggle(el.unlockPwInput, el.unlockPwToggle);
         } catch (err) {
           s.error = err.message || "Could not submit. Please try again.";
         } finally {
@@ -701,21 +1095,30 @@
         const el = ui[id];
         if (s.isSaving) return;
 
-        const trimmed = el.input.value.trim();
-        if (!trimmed && !s.serverText) {
+        const trimmedText = el.input.value.trim();
+        const password = el.setPwInput.value;
+
+        if (!trimmedText && !s.hasTask) {
           s.error = "Type a task first before clicking Submit.";
           renderSlot(id);
           el.input.focus();
           return;
         }
 
-        await saveText(id, trimmed);
+        if (trimmedText && !password) {
+          s.error = "Set a password before clicking Submit.";
+          renderSlot(id);
+          el.setPwInput.focus();
+          return;
+        }
+
+        await saveTask(id, trimmedText, password);
       }
 
       async function clearTask(id) {
         const s = state[id];
         if (s.isSaving) return;
-        await saveText(id, "");
+        await saveTask(id, "", "");
       }
 
       async function fetchSnapshot() {

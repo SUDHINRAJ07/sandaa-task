@@ -1,3 +1,4 @@
+const crypto = require("node:crypto");
 const http = require("node:http");
 const fs = require("node:fs");
 const fsp = require("node:fs/promises");
@@ -13,6 +14,7 @@ const DATA_FILE = process.env.DATA_FILE
 
 const MAX_BODY_BYTES = 128 * 1024;
 const MAX_TASK_LENGTH = 20000;
+const MAX_PASSWORD_LENGTH = 200;
 
 const TASK_SLOTS = [
   { id: "vandhan", title: "TASK TO VANDHAN" },
@@ -35,12 +37,44 @@ const MIME_TYPES = {
   ".ico": "image/x-icon"
 };
 
-/** @type {Map<string, { id: string, title: string, text: string, updatedAt: string | null, version: number }>} */
+/** @type {Map<string, { id: string, title: string, text: string, passwordHash: string | null, updatedAt: string | null, version: number }>} */
 const tasksStore = new Map();
 /** @type {Set<http.ServerResponse>} */
 const sseClients = new Set();
 
 let writeQueue = Promise.resolve();
+
+function hashPassword(password) {
+  const salt = crypto.randomBytes(16).toString("hex");
+  const derived = crypto.scryptSync(password, salt, 64).toString("hex");
+  return `${salt}:${derived}`;
+}
+
+function verifyPassword(password, storedHash) {
+  if (typeof password !== "string" || typeof storedHash !== "string") return false;
+  const parts = storedHash.split(":");
+  if (parts.length !== 2) return false;
+  const [salt, keyHex] = parts;
+  if (!salt || !keyHex) return false;
+  const expected = Buffer.from(keyHex, "hex");
+  const actual = crypto.scryptSync(password, salt, 64);
+  if (expected.length !== actual.length) return false;
+  return crypto.timingSafeEqual(expected, actual);
+}
+
+function toPublicTask(task) {
+  const hasTask = task.text.length > 0;
+  const isLocked = hasTask && Boolean(task.passwordHash);
+  return {
+    id: task.id,
+    title: task.title,
+    hasTask,
+    isLocked,
+    text: isLocked ? "" : task.text,
+    updatedAt: task.updatedAt,
+    version: task.version
+  };
+}
 
 function buildDefaultState() {
   tasksStore.clear();
@@ -49,14 +83,15 @@ function buildDefaultState() {
       id: slot.id,
       title: slot.title,
       text: "",
+      passwordHash: null,
       updatedAt: null,
       version: 0
     });
   }
 }
 
-function getOrderedTasks() {
-  return TASK_SLOTS.map((slot) => tasksStore.get(slot.id));
+function getOrderedPublicTasks() {
+  return TASK_SLOTS.map((slot) => toPublicTask(tasksStore.get(slot.id)));
 }
 
 async function loadState() {
@@ -68,10 +103,16 @@ async function loadState() {
       for (const slot of TASK_SLOTS) {
         const saved = parsed[slot.id];
         if (saved && typeof saved === "object") {
+          const text = typeof saved.text === "string" ? saved.text.slice(0, MAX_TASK_LENGTH) : "";
+          const passwordHash =
+            text && typeof saved.passwordHash === "string" && saved.passwordHash.includes(":")
+              ? saved.passwordHash
+              : null;
           tasksStore.set(slot.id, {
             id: slot.id,
             title: slot.title,
-            text: typeof saved.text === "string" ? saved.text.slice(0, MAX_TASK_LENGTH) : "",
+            text,
+            passwordHash,
             updatedAt: typeof saved.updatedAt === "string" ? saved.updatedAt : null,
             version: Number.isInteger(saved.version) && saved.version >= 0 ? saved.version : 0
           });
@@ -221,7 +262,7 @@ async function handleRequest(req, res) {
   }
 
   if (req.method === "GET" && pathname === "/api/tasks") {
-    sendJson(res, 200, { tasks: getOrderedTasks() });
+    sendJson(res, 200, { tasks: getOrderedPublicTasks() });
     return;
   }
 
@@ -233,11 +274,58 @@ async function handleRequest(req, res) {
       "X-Accel-Buffering": "no"
     });
     res.write(": connected\n\n");
-    res.write(`event: init\ndata: ${JSON.stringify({ tasks: getOrderedTasks() })}\n\n`);
+    res.write(`event: init\ndata: ${JSON.stringify({ tasks: getOrderedPublicTasks() })}\n\n`);
     sseClients.add(res);
 
     req.on("close", () => {
       sseClients.delete(res);
+    });
+    return;
+  }
+
+  const unlockMatch = pathname.match(/^\/api\/tasks\/([a-z]+)\/unlock$/);
+  if (unlockMatch && req.method === "POST") {
+    const taskId = unlockMatch[1];
+    if (!SLOT_IDS.has(taskId)) {
+      sendJson(res, 404, { error: "Task box not found" });
+      return;
+    }
+
+    let body;
+    try {
+      body = await readJsonBody(req);
+    } catch (err) {
+      sendJson(res, err.statusCode || 400, { error: err.message || "Bad Request" });
+      return;
+    }
+
+    const current = tasksStore.get(taskId);
+    if (!current.text) {
+      sendJson(res, 404, { error: "No task submitted in this box yet" });
+      return;
+    }
+
+    if (current.passwordHash) {
+      if (typeof body.password !== "string" || !body.password) {
+        sendJson(res, 400, { error: "Enter the password to view this task" });
+        return;
+      }
+      if (!verifyPassword(body.password, current.passwordHash)) {
+        sendJson(res, 403, { error: "Incorrect password. Try again." });
+        return;
+      }
+    }
+
+    sendJson(res, 200, {
+      task: {
+        id: current.id,
+        title: current.title,
+        hasTask: true,
+        isLocked: false,
+        text: current.text,
+        updatedAt: current.updatedAt,
+        version: current.version
+      }
     });
     return;
   }
@@ -270,18 +358,41 @@ async function handleRequest(req, res) {
     }
 
     const current = tasksStore.get(taskId);
+    if (current.text.length > 0 && current.passwordHash) {
+      if (typeof body.currentPassword !== "string" || !verifyPassword(body.currentPassword, current.passwordHash)) {
+        sendJson(res, 403, { error: "Unlock with the current password before editing or clearing" });
+        return;
+      }
+    }
+
+    let nextPasswordHash = null;
+    if (cleanedText.length > 0) {
+      if (typeof body.password !== "string" || body.password.length === 0) {
+        sendJson(res, 400, { error: "Please enter a password to lock this task" });
+        return;
+      }
+      if (body.password.length > MAX_PASSWORD_LENGTH) {
+        sendJson(res, 400, { error: `Password cannot exceed ${MAX_PASSWORD_LENGTH} characters` });
+        return;
+      }
+      nextPasswordHash = hashPassword(body.password);
+    }
+
     const updated = {
       id: current.id,
       title: current.title,
       text: cleanedText,
+      passwordHash: nextPasswordHash,
       updatedAt: cleanedText ? new Date().toISOString() : null,
       version: current.version + 1
     };
 
     tasksStore.set(taskId, updated);
     await persistState();
-    broadcastSse("task-updated", { task: updated });
-    sendJson(res, 200, { task: updated });
+
+    const publicTask = toPublicTask(updated);
+    broadcastSse("task-updated", { task: publicTask });
+    sendJson(res, 200, { task: publicTask });
     return;
   }
 
