@@ -1,6 +1,6 @@
 # Live Task Board
 
-Simple shared page with 6 live task message boxes:
+Simple shared page with 6 password-protected live task boxes:
 - `TASK TO VANDHAN`
 - `TASK TO DEVI`
 - `TASK TO LUX`
@@ -17,10 +17,22 @@ node server.js
 ```
 
 Then open `http://localhost:3000` in your browser.
-Tasks are saved in `data/tasks.json` and broadcast live to everyone viewing the page via Server-Sent Events (`/api/events`).
 
-## Share Live With Friends
+## Keep Tasks Saved Permanently on Render (Important!)
 
-1. **Same Wi-Fi / LAN**: Share the `LAN / Friends link` printed in the terminal when `node server.js` starts.
-2. **Online (Free Hosting)**: Push this folder to GitHub and deploy as a Node Web Service on Render, Railway, or Fly.io (`npm start` / `node server.js`).
-3. **Quick Tunnel from Your PC**: Run `node server.js` and expose port `3000` using VS Code Ports, `cloudflared tunnel --url http://localhost:3000`, or `ngrok http 3000`.
+Render's **Free** tier wipes local files (`data/tasks.json`) on every `git push` redeploy or sleep/restart. To keep tasks saved forever across all updates and restarts, set **either** option in Render -> **Environment** -> **Environment Variables**:
+
+### Option A: Secret GitHub Gist (Uses your existing GitHub account)
+1. Go to `https://gist.github.com/`, create a **Secret gist** with filename `tasks.json` and content `{}`. Copy the Gist ID from the URL (`https://gist.github.com/<user>/<GIST_ID>`).
+2. Create a GitHub token with `gist` permission (`https://github.com/settings/tokens`).
+3. On Render, add these Environment Variables:
+   - `GITHUB_GIST_ID` = `<your gist id>`
+   - `GITHUB_TOKEN` = `<your github token>`
+
+### Option B: Upstash Redis (Free & fastest)
+1. Create a free Redis database at `https://upstash.com/`.
+2. On Render, add these Environment Variables from your Upstash REST details:
+   - `UPSTASH_REDIS_REST_URL` = `<your upstash rest url>`
+   - `UPSTASH_REDIS_REST_TOKEN` = `<your upstash rest token>`
+
+*(Optional)* Set `ADMIN_PIN` on Render if you ever want to change the admin PIN from the default `0728`.

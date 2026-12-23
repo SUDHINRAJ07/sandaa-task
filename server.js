@@ -18,6 +18,15 @@ const KEY_FILE = process.env.KEY_FILE
 const ADMIN_PIN = process.env.ADMIN_PIN || "0728";
 const ADMIN_SESSION_TTL_MS = 2 * 60 * 60 * 1000;
 
+const UPSTASH_URL = (process.env.UPSTASH_REDIS_REST_URL || "").replace(/\/+$/, "");
+const UPSTASH_TOKEN = process.env.UPSTASH_REDIS_REST_TOKEN || "";
+const UPSTASH_KEY = process.env.UPSTASH_TASK_KEY || "sandaa-task-board:v1";
+
+const GITHUB_API_BASE = (process.env.GITHUB_API_BASE || "https://api.github.com").replace(/\/+$/, "");
+const GITHUB_GIST_ID = (process.env.GITHUB_GIST_ID || "").trim();
+const GITHUB_TOKEN = (process.env.GITHUB_TOKEN || "").trim();
+const GITHUB_GIST_FILE = process.env.GITHUB_GIST_FILE || "tasks.json";
+
 const MAX_BODY_BYTES = 128 * 1024;
 const MAX_TASK_LENGTH = 20000;
 const MAX_PASSWORD_LENGTH = 200;
@@ -54,22 +63,34 @@ const adminTokens = new Map();
 let encryptionKey;
 let writeQueue = Promise.resolve();
 
+function getStorageMode() {
+  if (UPSTASH_URL && UPSTASH_TOKEN) return "upstash";
+  if (GITHUB_GIST_ID && GITHUB_TOKEN) return "github-gist";
+  return "local-file";
+}
+
 async function loadOrCreateEncryptionKey() {
-  try {
-    const hex = (await fsp.readFile(KEY_FILE, "utf8")).trim();
-    if (/^[0-9a-f]{64}$/i.test(hex)) {
-      encryptionKey = Buffer.from(hex, "hex");
-      return;
-    }
-  } catch (err) {
-    if (!err || err.code !== "ENOENT") {
-      throw err;
+  const envKey = (process.env.ENCRYPTION_KEY || "").trim();
+  if (/^[0-9a-f]{64}$/i.test(envKey)) {
+    encryptionKey = Buffer.from(envKey, "hex");
+    return;
+  }
+
+  if (getStorageMode() === "local-file") {
+    try {
+      const hex = (await fsp.readFile(KEY_FILE, "utf8")).trim();
+      if (/^[0-9a-f]{64}$/i.test(hex)) {
+        encryptionKey = Buffer.from(hex, "hex");
+        return;
+      }
+    } catch (err) {
+      if (!err || err.code !== "ENOENT") {
+        throw err;
+      }
     }
   }
 
-  encryptionKey = crypto.randomBytes(32);
-  await fsp.mkdir(path.dirname(KEY_FILE), { recursive: true });
-  await fsp.writeFile(KEY_FILE, encryptionKey.toString("hex"), { encoding: "utf8", mode: 0o600 });
+  encryptionKey = crypto.scryptSync(ADMIN_PIN, "sandaa-task-board-key-v1", 32);
 }
 
 function encryptSecret(plainText) {
@@ -201,6 +222,33 @@ function buildDefaultState() {
   }
 }
 
+function applySavedSnapshot(parsed) {
+  if (!parsed || typeof parsed !== "object") return;
+  for (const slot of TASK_SLOTS) {
+    const saved = parsed[slot.id];
+    if (saved && typeof saved === "object") {
+      const text = typeof saved.text === "string" ? saved.text.slice(0, MAX_TASK_LENGTH) : "";
+      const passwordHash =
+        text && typeof saved.passwordHash === "string" && saved.passwordHash.includes(":")
+          ? saved.passwordHash
+          : null;
+      const passwordCipher =
+        text && typeof saved.passwordCipher === "string" && saved.passwordCipher.split(":").length === 3
+          ? saved.passwordCipher
+          : null;
+      tasksStore.set(slot.id, {
+        id: slot.id,
+        title: slot.title,
+        text,
+        passwordHash,
+        passwordCipher,
+        updatedAt: typeof saved.updatedAt === "string" ? saved.updatedAt : null,
+        version: Number.isInteger(saved.version) && saved.version >= 0 ? saved.version : 0
+      });
+    }
+  }
+}
+
 function getOrderedPublicTasks() {
   return TASK_SLOTS.map((slot) => toPublicTask(tasksStore.get(slot.id)));
 }
@@ -209,41 +257,125 @@ function getOrderedAdminTasks() {
   return TASK_SLOTS.map((slot) => toAdminTask(tasksStore.get(slot.id)));
 }
 
-async function loadState() {
-  buildDefaultState();
+async function readLocalSnapshot() {
   try {
     const raw = await fsp.readFile(DATA_FILE, "utf8");
-    const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed === "object") {
-      for (const slot of TASK_SLOTS) {
-        const saved = parsed[slot.id];
-        if (saved && typeof saved === "object") {
-          const text = typeof saved.text === "string" ? saved.text.slice(0, MAX_TASK_LENGTH) : "";
-          const passwordHash =
-            text && typeof saved.passwordHash === "string" && saved.passwordHash.includes(":")
-              ? saved.passwordHash
-              : null;
-          const passwordCipher =
-            text && typeof saved.passwordCipher === "string" && saved.passwordCipher.split(":").length === 3
-              ? saved.passwordCipher
-              : null;
-          tasksStore.set(slot.id, {
-            id: slot.id,
-            title: slot.title,
-            text,
-            passwordHash,
-            passwordCipher,
-            updatedAt: typeof saved.updatedAt === "string" ? saved.updatedAt : null,
-            version: Number.isInteger(saved.version) && saved.version >= 0 ? saved.version : 0
-          });
-        }
-      }
-    }
+    return JSON.parse(raw);
   } catch (err) {
     if (err && err.code !== "ENOENT") {
-      console.error("Failed to read existing tasks file, starting fresh:", err.message);
+      console.error("Failed to read local tasks file:", err.message);
+    }
+    return null;
+  }
+}
+
+async function writeLocalSnapshot(payload) {
+  const dir = path.dirname(DATA_FILE);
+  await fsp.mkdir(dir, { recursive: true });
+  const tempPath = `${DATA_FILE}.${process.pid}.tmp`;
+  await fsp.writeFile(tempPath, payload, "utf8");
+  try {
+    await fsp.rename(tempPath, DATA_FILE);
+  } catch (renameErr) {
+    if (renameErr && (renameErr.code === "EPERM" || renameErr.code === "EBUSY" || renameErr.code === "EACCES")) {
+      await fsp.writeFile(DATA_FILE, payload, "utf8");
+      await fsp.unlink(tempPath).catch(() => {});
+    } else {
+      throw renameErr;
     }
   }
+}
+
+async function readUpstashSnapshot() {
+  const res = await fetch(UPSTASH_URL, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${UPSTASH_TOKEN}`,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify(["GET", UPSTASH_KEY])
+  });
+  if (!res.ok) {
+    throw new Error(`Upstash load failed (${res.status})`);
+  }
+  const data = await res.json();
+  if (!data || typeof data.result !== "string" || !data.result.trim()) {
+    return null;
+  }
+  return JSON.parse(data.result);
+}
+
+async function writeUpstashSnapshot(payload) {
+  const res = await fetch(UPSTASH_URL, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${UPSTASH_TOKEN}`,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify(["SET", UPSTASH_KEY, payload])
+  });
+  if (!res.ok) {
+    throw new Error(`Upstash save failed (${res.status})`);
+  }
+}
+
+async function readGistSnapshot() {
+  const res = await fetch(`${GITHUB_API_BASE}/gists/${encodeURIComponent(GITHUB_GIST_ID)}`, {
+    headers: {
+      Authorization: `Bearer ${GITHUB_TOKEN}`,
+      Accept: "application/vnd.github+json",
+      "User-Agent": "live-task-board"
+    }
+  });
+  if (!res.ok) {
+    throw new Error(`GitHub Gist load failed (${res.status})`);
+  }
+  const data = await res.json();
+  const file = data && data.files && data.files[GITHUB_GIST_FILE];
+  if (!file || typeof file.content !== "string" || !file.content.trim()) {
+    return null;
+  }
+  return JSON.parse(file.content);
+}
+
+async function writeGistSnapshot(payload) {
+  const res = await fetch(`${GITHUB_API_BASE}/gists/${encodeURIComponent(GITHUB_GIST_ID)}`, {
+    method: "PATCH",
+    headers: {
+      Authorization: `Bearer ${GITHUB_TOKEN}`,
+      Accept: "application/vnd.github+json",
+      "Content-Type": "application/json",
+      "User-Agent": "live-task-board"
+    },
+    body: JSON.stringify({
+      files: {
+        [GITHUB_GIST_FILE]: { content: payload }
+      }
+    })
+  });
+  if (!res.ok) {
+    throw new Error(`GitHub Gist save failed (${res.status})`);
+  }
+}
+
+async function loadState() {
+  buildDefaultState();
+  const mode = getStorageMode();
+  let parsed = null;
+  try {
+    if (mode === "upstash") {
+      parsed = await readUpstashSnapshot();
+    } else if (mode === "github-gist") {
+      parsed = await readGistSnapshot();
+    } else {
+      parsed = await readLocalSnapshot();
+    }
+  } catch (err) {
+    console.error(`Failed to load from ${mode}, checking local backup:`, err.message);
+    parsed = await readLocalSnapshot();
+  }
+
+  applySavedSnapshot(parsed);
 }
 
 function persistState() {
@@ -252,21 +384,14 @@ function persistState() {
     snapshot[slot.id] = tasksStore.get(slot.id);
   }
   const payload = JSON.stringify(snapshot, null, 2);
+  const mode = getStorageMode();
 
   writeQueue = writeQueue.then(async () => {
-    const dir = path.dirname(DATA_FILE);
-    await fsp.mkdir(dir, { recursive: true });
-    const tempPath = `${DATA_FILE}.${process.pid}.tmp`;
-    await fsp.writeFile(tempPath, payload, "utf8");
-    try {
-      await fsp.rename(tempPath, DATA_FILE);
-    } catch (renameErr) {
-      if (renameErr && (renameErr.code === "EPERM" || renameErr.code === "EBUSY" || renameErr.code === "EACCES")) {
-        await fsp.writeFile(DATA_FILE, payload, "utf8");
-        await fsp.unlink(tempPath).catch(() => {});
-      } else {
-        throw renameErr;
-      }
+    await writeLocalSnapshot(payload);
+    if (mode === "upstash") {
+      await writeUpstashSnapshot(payload);
+    } else if (mode === "github-gist") {
+      await writeGistSnapshot(payload);
     }
   }).catch((err) => {
     console.error("Failed to persist tasks:", err);
@@ -421,6 +546,7 @@ async function handleRequest(req, res) {
     adminTokens.set(token, Date.now() + ADMIN_SESSION_TTL_MS);
     sendJson(res, 200, {
       token,
+      storageMode: getStorageMode(),
       tasks: getOrderedAdminTasks()
     });
     return;
@@ -432,7 +558,10 @@ async function handleRequest(req, res) {
       sendJson(res, 401, { error: "Admin authorization required" });
       return;
     }
-    sendJson(res, 200, { tasks: getOrderedAdminTasks() });
+    sendJson(res, 200, {
+      storageMode: getStorageMode(),
+      tasks: getOrderedAdminTasks()
+    });
     return;
   }
 
@@ -620,7 +749,7 @@ async function startServer() {
   heartbeatTimer.unref();
 
   server.listen(PORT, HOST, () => {
-    console.log(`Live Task Board running on http://localhost:${PORT}`);
+    console.log(`Live Task Board running on http://localhost:${PORT} (storage: ${getStorageMode()})`);
     for (const ip of getLanAddresses()) {
       console.log(`LAN / Friends link (same network): http://${ip}:${PORT}`);
     }

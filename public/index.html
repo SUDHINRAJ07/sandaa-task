@@ -550,6 +550,28 @@
       font-weight: 750;
     }
 
+    .admin-storage-note {
+      font-size: 0.84rem;
+      font-weight: 600;
+      padding: 8px 12px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--muted);
+    }
+
+    .admin-storage-note.warn {
+      background: var(--warn-bg);
+      border-color: #fcd34d;
+      color: #92400e;
+    }
+
+    .admin-storage-note.ok {
+      background: var(--success-bg);
+      border-color: #86efac;
+      color: #166534;
+    }
+
     .admin-actions {
       display: flex;
       align-items: center;
@@ -671,6 +693,7 @@
           <button type="button" class="btn btn-unlock" id="adminExitBtn">Close &amp; Lock</button>
         </div>
       </div>
+      <div class="admin-storage-note" id="adminStorageNote" hidden></div>
       <div class="admin-grid" id="adminGrid"></div>
     </section>
   </div>
@@ -738,6 +761,7 @@
       const pinInput = document.getElementById("pinInput");
       const pinSubmitBtn = document.getElementById("pinSubmitBtn");
       const adminModal = document.getElementById("adminModal");
+      const adminStorageNote = document.getElementById("adminStorageNote");
       const adminGrid = document.getElementById("adminGrid");
       const adminRefreshBtn = document.getElementById("adminRefreshBtn");
       const adminExitBtn = document.getElementById("adminExitBtn");
@@ -1439,7 +1463,26 @@
         pinInput.value = "";
       }
 
-      function renderAdminTasks(tasks) {
+      function renderAdminStorageNote(storageMode) {
+        if (!storageMode) {
+          adminStorageNote.hidden = true;
+          return;
+        }
+        adminStorageNote.hidden = false;
+        if (storageMode === "upstash") {
+          adminStorageNote.className = "admin-storage-note ok";
+          adminStorageNote.textContent = "Storage: Persistent (Upstash Redis) — tasks survive redeploys & restarts.";
+        } else if (storageMode === "github-gist") {
+          adminStorageNote.className = "admin-storage-note ok";
+          adminStorageNote.textContent = "Storage: Persistent (GitHub Gist) — tasks survive redeploys & restarts.";
+        } else {
+          adminStorageNote.className = "admin-storage-note warn";
+          adminStorageNote.textContent = "Storage: Local file only — on Render Free tier, redeploys or restarts reset local files unless Upstash Redis or GitHub Gist env vars are set.";
+        }
+      }
+
+      function renderAdminTasks(tasks, storageMode) {
+        renderAdminStorageNote(storageMode);
         adminGrid.innerHTML = "";
         for (const item of tasks) {
           const card = document.createElement("div");
@@ -1516,7 +1559,7 @@
           }
           adminToken = data.token || "";
           closePinPrompt();
-          renderAdminTasks(Array.isArray(data.tasks) ? data.tasks : []);
+          renderAdminTasks(Array.isArray(data.tasks) ? data.tasks : [], data.storageMode);
           adminModal.hidden = false;
         } catch {
           inlineGate.classList.add("is-error");
@@ -1544,7 +1587,7 @@
           if (!res.ok) return;
           const data = await res.json();
           if (Array.isArray(data.tasks)) {
-            renderAdminTasks(data.tasks);
+            renderAdminTasks(data.tasks, data.storageMode);
           }
         } catch {
           // Ignore transient error
@@ -1555,6 +1598,7 @@
         const tokenToClear = adminToken;
         adminToken = "";
         adminModal.hidden = true;
+        adminStorageNote.hidden = true;
         adminGrid.innerHTML = "";
         if (tokenToClear) {
           fetch("/api/admin/logout", {
