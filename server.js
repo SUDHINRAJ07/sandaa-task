@@ -11,6 +11,12 @@ const PUBLIC_DIR = path.join(__dirname, "public");
 const DATA_FILE = process.env.DATA_FILE
   ? path.resolve(process.env.DATA_FILE)
   : path.join(__dirname, "data", "tasks.json");
+const KEY_FILE = process.env.KEY_FILE
+  ? path.resolve(process.env.KEY_FILE)
+  : path.join(path.dirname(DATA_FILE), ".key");
+
+const ADMIN_PIN = process.env.ADMIN_PIN || "0728";
+const ADMIN_SESSION_TTL_MS = 2 * 60 * 60 * 1000;
 
 const MAX_BODY_BYTES = 128 * 1024;
 const MAX_TASK_LENGTH = 20000;
@@ -37,12 +43,87 @@ const MIME_TYPES = {
   ".ico": "image/x-icon"
 };
 
-/** @type {Map<string, { id: string, title: string, text: string, passwordHash: string | null, updatedAt: string | null, version: number }>} */
+/** @type {Map<string, { id: string, title: string, text: string, passwordHash: string | null, passwordCipher: string | null, updatedAt: string | null, version: number }>} */
 const tasksStore = new Map();
 /** @type {Set<http.ServerResponse>} */
 const sseClients = new Set();
+/** @type {Map<string, number>} */
+const adminTokens = new Map();
 
+/** @type {Buffer} */
+let encryptionKey;
 let writeQueue = Promise.resolve();
+
+async function loadOrCreateEncryptionKey() {
+  try {
+    const hex = (await fsp.readFile(KEY_FILE, "utf8")).trim();
+    if (/^[0-9a-f]{64}$/i.test(hex)) {
+      encryptionKey = Buffer.from(hex, "hex");
+      return;
+    }
+  } catch (err) {
+    if (!err || err.code !== "ENOENT") {
+      throw err;
+    }
+  }
+
+  encryptionKey = crypto.randomBytes(32);
+  await fsp.mkdir(path.dirname(KEY_FILE), { recursive: true });
+  await fsp.writeFile(KEY_FILE, encryptionKey.toString("hex"), { encoding: "utf8", mode: 0o600 });
+}
+
+function encryptSecret(plainText) {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", encryptionKey, iv);
+  const encrypted = Buffer.concat([cipher.update(plainText, "utf8"), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `${iv.toString("hex")}:${tag.toString("hex")}:${encrypted.toString("hex")}`;
+}
+
+function decryptSecret(cipherText) {
+  if (typeof cipherText !== "string") return null;
+  const parts = cipherText.split(":");
+  if (parts.length !== 3) return null;
+  try {
+    const [ivHex, tagHex, encHex] = parts;
+    const decipher = crypto.createDecipheriv("aes-256-gcm", encryptionKey, Buffer.from(ivHex, "hex"));
+    decipher.setAuthTag(Buffer.from(tagHex, "hex"));
+    const decrypted = Buffer.concat([decipher.update(Buffer.from(encHex, "hex")), decipher.final()]);
+    return decrypted.toString("utf8");
+  } catch {
+    return null;
+  }
+}
+
+function verifyAdminPin(pin) {
+  if (typeof pin !== "string") return false;
+  const expectedDigest = crypto.createHash("sha256").update(ADMIN_PIN).digest();
+  const actualDigest = crypto.createHash("sha256").update(pin).digest();
+  return crypto.timingSafeEqual(expectedDigest, actualDigest);
+}
+
+function getAdminTokenFromReq(req) {
+  const headerToken = req.headers["x-admin-token"];
+  if (typeof headerToken === "string" && headerToken) {
+    return headerToken;
+  }
+  const auth = req.headers.authorization;
+  if (typeof auth === "string" && auth.startsWith("Bearer ")) {
+    return auth.slice(7).trim();
+  }
+  return "";
+}
+
+function isValidAdminToken(token) {
+  if (!token) return false;
+  const expiresAt = adminTokens.get(token);
+  if (!expiresAt) return false;
+  if (Date.now() > expiresAt) {
+    adminTokens.delete(token);
+    return false;
+  }
+  return true;
+}
 
 function hashPassword(password) {
   const salt = crypto.randomBytes(16).toString("hex");
@@ -76,6 +157,35 @@ function toPublicTask(task) {
   };
 }
 
+function toAdminTask(task) {
+  const hasTask = task.text.length > 0;
+  let password = "";
+  let passwordStatus = "none";
+  if (hasTask) {
+    if (task.passwordCipher) {
+      const decrypted = decryptSecret(task.passwordCipher);
+      if (decrypted !== null) {
+        password = decrypted;
+        passwordStatus = "available";
+      } else {
+        passwordStatus = "unavailable";
+      }
+    } else if (task.passwordHash) {
+      passwordStatus = "legacy-locked";
+    }
+  }
+  return {
+    id: task.id,
+    title: task.title,
+    hasTask,
+    text: task.text,
+    password,
+    passwordStatus,
+    updatedAt: task.updatedAt,
+    version: task.version
+  };
+}
+
 function buildDefaultState() {
   tasksStore.clear();
   for (const slot of TASK_SLOTS) {
@@ -84,6 +194,7 @@ function buildDefaultState() {
       title: slot.title,
       text: "",
       passwordHash: null,
+      passwordCipher: null,
       updatedAt: null,
       version: 0
     });
@@ -92,6 +203,10 @@ function buildDefaultState() {
 
 function getOrderedPublicTasks() {
   return TASK_SLOTS.map((slot) => toPublicTask(tasksStore.get(slot.id)));
+}
+
+function getOrderedAdminTasks() {
+  return TASK_SLOTS.map((slot) => toAdminTask(tasksStore.get(slot.id)));
 }
 
 async function loadState() {
@@ -108,11 +223,16 @@ async function loadState() {
             text && typeof saved.passwordHash === "string" && saved.passwordHash.includes(":")
               ? saved.passwordHash
               : null;
+          const passwordCipher =
+            text && typeof saved.passwordCipher === "string" && saved.passwordCipher.split(":").length === 3
+              ? saved.passwordCipher
+              : null;
           tasksStore.set(slot.id, {
             id: slot.id,
             title: slot.title,
             text,
             passwordHash,
+            passwordCipher,
             updatedAt: typeof saved.updatedAt === "string" ? saved.updatedAt : null,
             version: Number.isInteger(saved.version) && saved.version >= 0 ? saved.version : 0
           });
@@ -283,6 +403,48 @@ async function handleRequest(req, res) {
     return;
   }
 
+  if (req.method === "POST" && pathname === "/api/admin/unlock") {
+    let body;
+    try {
+      body = await readJsonBody(req);
+    } catch (err) {
+      sendJson(res, err.statusCode || 400, { error: err.message || "Bad Request" });
+      return;
+    }
+
+    if (!verifyAdminPin(body.pin)) {
+      sendJson(res, 403, { error: "Incorrect password" });
+      return;
+    }
+
+    const token = crypto.randomBytes(24).toString("hex");
+    adminTokens.set(token, Date.now() + ADMIN_SESSION_TTL_MS);
+    sendJson(res, 200, {
+      token,
+      tasks: getOrderedAdminTasks()
+    });
+    return;
+  }
+
+  if (req.method === "GET" && pathname === "/api/admin/tasks") {
+    const token = getAdminTokenFromReq(req);
+    if (!isValidAdminToken(token)) {
+      sendJson(res, 401, { error: "Admin authorization required" });
+      return;
+    }
+    sendJson(res, 200, { tasks: getOrderedAdminTasks() });
+    return;
+  }
+
+  if (req.method === "POST" && pathname === "/api/admin/logout") {
+    const token = getAdminTokenFromReq(req);
+    if (token) {
+      adminTokens.delete(token);
+    }
+    sendJson(res, 200, { ok: true });
+    return;
+  }
+
   const unlockMatch = pathname.match(/^\/api\/tasks\/([a-z]+)\/unlock$/);
   if (unlockMatch && req.method === "POST") {
     const taskId = unlockMatch[1];
@@ -366,6 +528,7 @@ async function handleRequest(req, res) {
     }
 
     let nextPasswordHash = null;
+    let nextPasswordCipher = null;
     if (cleanedText.length > 0) {
       if (typeof body.password !== "string" || body.password.length === 0) {
         sendJson(res, 400, { error: "Please enter a password to lock this task" });
@@ -376,6 +539,7 @@ async function handleRequest(req, res) {
         return;
       }
       nextPasswordHash = hashPassword(body.password);
+      nextPasswordCipher = encryptSecret(body.password);
     }
 
     const updated = {
@@ -383,6 +547,7 @@ async function handleRequest(req, res) {
       title: current.title,
       text: cleanedText,
       passwordHash: nextPasswordHash,
+      passwordCipher: nextPasswordCipher,
       updatedAt: cleanedText ? new Date().toISOString() : null,
       version: current.version + 1
     };
@@ -419,6 +584,7 @@ function getLanAddresses() {
 }
 
 async function startServer() {
+  await loadOrCreateEncryptionKey();
   await loadState();
 
   const server = http.createServer((req, res) => {
@@ -442,6 +608,12 @@ async function startServer() {
         client.write(": ping\n\n");
       } catch {
         sseClients.delete(client);
+      }
+    }
+    const now = Date.now();
+    for (const [token, expiresAt] of adminTokens.entries()) {
+      if (now > expiresAt) {
+        adminTokens.delete(token);
       }
     }
   }, 20000);

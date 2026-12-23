@@ -79,6 +79,66 @@
       color: var(--muted);
     }
 
+    .topbar-right {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .inline-gate {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 3px 4px 3px 10px;
+      box-shadow: 0 1px 4px rgba(15, 23, 42, 0.04);
+    }
+
+    .inline-pin {
+      width: 78px;
+      border: none;
+      outline: none;
+      background: transparent;
+      color: var(--text);
+      font-family: inherit;
+      font-size: 0.85rem;
+      font-weight: 600;
+      padding: 3px 0;
+    }
+
+    .inline-gate.is-error {
+      border-color: var(--danger);
+      box-shadow: 0 0 0 2px rgba(220, 38, 38, 0.14);
+    }
+
+    .inline-pin-btn {
+      appearance: none;
+      border: none;
+      border-radius: 999px;
+      width: 26px;
+      height: 26px;
+      background: var(--primary);
+      color: #ffffff;
+      font-size: 0.85rem;
+      font-weight: 700;
+      line-height: 1;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .inline-pin-btn:hover:not(:disabled) {
+      background: var(--primary-hover);
+    }
+
+    .inline-pin-btn:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+
     .live-badge {
       display: inline-flex;
       align-items: center;
@@ -91,6 +151,10 @@
       font-weight: 600;
       color: var(--text);
       box-shadow: 0 1px 4px rgba(15, 23, 42, 0.04);
+      cursor: default;
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: manipulation;
     }
 
     .live-dot {
@@ -445,6 +509,127 @@
         justify-content: space-between;
       }
     }
+
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 1000;
+      background: rgba(15, 23, 42, 0.45);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+
+    .admin-panel {
+      width: 100%;
+      max-width: 1120px;
+      max-height: 90vh;
+      overflow-y: auto;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 20px;
+      box-shadow: 0 24px 56px rgba(15, 23, 42, 0.25);
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .admin-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .admin-header h2 {
+      margin: 0;
+      font-size: 1.25rem;
+      font-weight: 750;
+    }
+
+    .admin-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .admin-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+    }
+
+    @media (max-width: 780px) {
+      .admin-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .admin-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .admin-card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .admin-card-title {
+      font-size: 0.94rem;
+      font-weight: 750;
+      letter-spacing: 0.04em;
+    }
+
+    .admin-pw-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: #f1f5f9;
+      font-size: 0.86rem;
+    }
+
+    .admin-pw-label {
+      color: var(--muted);
+      font-weight: 600;
+    }
+
+    .admin-pw-value {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-weight: 700;
+      color: #0f172a;
+      word-break: break-all;
+    }
+
+    .admin-msg {
+      padding: 10px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: #f8fafc;
+      font-size: 0.94rem;
+      line-height: 1.5;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+
+    .admin-msg.empty {
+      color: var(--muted);
+      font-style: italic;
+    }
   </style>
 </head>
 <body>
@@ -454,14 +639,41 @@
         <h1>Live Team Tasks</h1>
         <p>Write a task, set a password, and click Submit. Enter the password to view or edit a locked task.</p>
       </div>
-      <div class="live-badge" id="liveBadge" aria-live="polite">
-        <span class="live-dot"></span>
-        <span id="liveText">Connecting...</span>
+      <div class="topbar-right" id="topbarRight">
+        <form class="inline-gate" id="inlineGate" hidden>
+          <input
+            type="password"
+            id="pinInput"
+            class="inline-pin"
+            placeholder="Code"
+            aria-label="Code"
+            autocomplete="off"
+            inputmode="numeric"
+          />
+          <button type="submit" class="inline-pin-btn" id="pinSubmitBtn" aria-label="Unlock">→</button>
+        </form>
+        <div class="live-badge" id="liveBadge" aria-live="polite">
+          <span class="live-dot"></span>
+          <span id="liveText">Connecting...</span>
+        </div>
       </div>
     </header>
 
     <section class="grid" id="taskGrid" aria-label="Team task boxes"></section>
   </main>
+
+  <div class="modal-backdrop" id="adminModal" hidden>
+    <section class="admin-panel" role="dialog" aria-modal="true" aria-labelledby="adminTitle">
+      <div class="admin-header">
+        <h2 id="adminTitle">Admin View — All Messages &amp; Passwords</h2>
+        <div class="admin-actions">
+          <button type="button" class="btn btn-edit" id="adminRefreshBtn">Refresh</button>
+          <button type="button" class="btn btn-unlock" id="adminExitBtn">Close &amp; Lock</button>
+        </div>
+      </div>
+      <div class="admin-grid" id="adminGrid"></div>
+    </section>
+  </div>
 
   <script>
     (function () {
@@ -519,8 +731,21 @@
       const ui = {};
 
       const grid = document.getElementById("taskGrid");
+      const topbarRight = document.getElementById("topbarRight");
+      const inlineGate = document.getElementById("inlineGate");
       const liveBadge = document.getElementById("liveBadge");
       const liveText = document.getElementById("liveText");
+      const pinInput = document.getElementById("pinInput");
+      const pinSubmitBtn = document.getElementById("pinSubmitBtn");
+      const adminModal = document.getElementById("adminModal");
+      const adminGrid = document.getElementById("adminGrid");
+      const adminRefreshBtn = document.getElementById("adminRefreshBtn");
+      const adminExitBtn = document.getElementById("adminExitBtn");
+
+      let adminToken = "";
+      let isOpeningAdmin = false;
+      let lastBadgeTapAt = 0;
+      let lastPromptToggleAt = 0;
 
       function autoResizeTextarea(textarea) {
         textarea.style.height = "";
@@ -1174,6 +1399,9 @@
             const data = JSON.parse(event.data);
             if (data.task) {
               applyRemoteTask(data.task);
+              if (adminToken && !adminModal.hidden) {
+                refreshAdminTasks();
+              }
             }
           } catch {
             // Ignore malformed payload
@@ -1184,6 +1412,208 @@
           setConnectionStatus(false, "Reconnecting...");
         };
       }
+
+      function openPinPrompt() {
+        const now = Date.now();
+        if (now - lastPromptToggleAt < 450) return;
+        lastPromptToggleAt = now;
+
+        if (adminToken) {
+          adminModal.hidden = false;
+          refreshAdminTasks();
+          return;
+        }
+        if (!inlineGate.hidden) {
+          closePinPrompt();
+          return;
+        }
+        pinInput.value = "";
+        inlineGate.classList.remove("is-error");
+        inlineGate.hidden = false;
+        pinInput.focus();
+      }
+
+      function closePinPrompt() {
+        inlineGate.hidden = true;
+        inlineGate.classList.remove("is-error");
+        pinInput.value = "";
+      }
+
+      function renderAdminTasks(tasks) {
+        adminGrid.innerHTML = "";
+        for (const item of tasks) {
+          const card = document.createElement("div");
+          card.className = "admin-card";
+
+          const head = document.createElement("div");
+          head.className = "admin-card-head";
+
+          const title = document.createElement("span");
+          title.className = "admin-card-title";
+          title.textContent = item.title;
+
+          const time = document.createElement("span");
+          time.className = "card-meta";
+          const formatted = formatTime(item.updatedAt);
+          time.textContent = item.hasTask
+            ? (formatted ? `Updated · ${formatted}` : "Submitted")
+            : "Empty";
+
+          head.append(title, time);
+
+          const pwRow = document.createElement("div");
+          pwRow.className = "admin-pw-row";
+
+          const pwLabel = document.createElement("span");
+          pwLabel.className = "admin-pw-label";
+          pwLabel.textContent = "Password:";
+
+          const pwValue = document.createElement("span");
+          pwValue.className = "admin-pw-value";
+          if (!item.hasTask) {
+            pwValue.textContent = "—";
+          } else if (item.passwordStatus === "available") {
+            pwValue.textContent = item.password;
+          } else if (item.passwordStatus === "legacy-locked") {
+            pwValue.textContent = "Locked before admin update";
+          } else {
+            pwValue.textContent = "No password";
+          }
+
+          pwRow.append(pwLabel, pwValue);
+
+          const msg = document.createElement("div");
+          msg.className = item.hasTask ? "admin-msg" : "admin-msg empty";
+          msg.textContent = item.hasTask ? item.text : "No task submitted yet.";
+
+          card.append(head, pwRow, msg);
+          adminGrid.appendChild(card);
+        }
+      }
+
+      async function submitAdminPin() {
+        if (isOpeningAdmin) return;
+        const pin = pinInput.value;
+        if (!pin) {
+          inlineGate.classList.add("is-error");
+          pinInput.focus();
+          return;
+        }
+
+        isOpeningAdmin = true;
+        pinSubmitBtn.disabled = true;
+        inlineGate.classList.remove("is-error");
+
+        try {
+          const res = await fetch("/api/admin/unlock", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ pin })
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            throw new Error(data.error || "Incorrect password");
+          }
+          adminToken = data.token || "";
+          closePinPrompt();
+          renderAdminTasks(Array.isArray(data.tasks) ? data.tasks : []);
+          adminModal.hidden = false;
+        } catch {
+          inlineGate.classList.add("is-error");
+          pinInput.select();
+          pinInput.focus();
+        } finally {
+          isOpeningAdmin = false;
+          pinSubmitBtn.disabled = false;
+        }
+      }
+
+      async function refreshAdminTasks() {
+        if (!adminToken) return;
+        try {
+          const res = await fetch("/api/admin/tasks", {
+            headers: { "x-admin-token": adminToken },
+            cache: "no-store"
+          });
+          if (res.status === 401) {
+            adminToken = "";
+            adminModal.hidden = true;
+            openPinPrompt();
+            return;
+          }
+          if (!res.ok) return;
+          const data = await res.json();
+          if (Array.isArray(data.tasks)) {
+            renderAdminTasks(data.tasks);
+          }
+        } catch {
+          // Ignore transient error
+        }
+      }
+
+      async function exitAdminView() {
+        const tokenToClear = adminToken;
+        adminToken = "";
+        adminModal.hidden = true;
+        adminGrid.innerHTML = "";
+        if (tokenToClear) {
+          fetch("/api/admin/logout", {
+            method: "POST",
+            headers: { "x-admin-token": tokenToClear }
+          }).catch(() => {});
+        }
+      }
+
+      liveBadge.addEventListener("dblclick", () => {
+        openPinPrompt();
+      });
+
+      liveBadge.addEventListener("touchend", (event) => {
+        const now = Date.now();
+        if (now - lastBadgeTapAt > 0 && now - lastBadgeTapAt < 380) {
+          event.preventDefault();
+          lastBadgeTapAt = 0;
+          openPinPrompt();
+        } else {
+          lastBadgeTapAt = now;
+        }
+      });
+
+      inlineGate.addEventListener("submit", (event) => {
+        event.preventDefault();
+        submitAdminPin();
+      });
+
+      pinInput.addEventListener("input", () => {
+        inlineGate.classList.remove("is-error");
+      });
+
+      pinInput.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") {
+          closePinPrompt();
+        }
+      });
+
+      document.addEventListener("click", (event) => {
+        if (!inlineGate.hidden && !topbarRight.contains(event.target)) {
+          closePinPrompt();
+        }
+      });
+
+      adminRefreshBtn.addEventListener("click", refreshAdminTasks);
+      adminExitBtn.addEventListener("click", exitAdminView);
+      adminModal.addEventListener("click", (event) => {
+        if (event.target === adminModal) {
+          exitAdminView();
+        }
+      });
+
+      document.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") {
+          if (!inlineGate.hidden) closePinPrompt();
+          if (!adminModal.hidden) exitAdminView();
+        }
+      });
 
       buildCards();
       fetchSnapshot();
